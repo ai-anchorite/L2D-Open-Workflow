@@ -1,0 +1,8 @@
+{
+  "schema": "l2d_task/1.0",
+  "recipe": "recipe_c",
+  "asset_id": "castle",
+  "title": "海崖城堡卧室",
+  "aspect_ratio": "16:9",
+  "original_clean": "original_clean.png"
+}

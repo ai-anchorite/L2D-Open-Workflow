@@ -1,0 +1,105 @@
+{
+  "width": 1920,
+  "height": 1080,
+  "duration": 6,
+  "fps": 60,
+  "focal_length": 1480,
+  "base_zoom": 1.035,
+  "vignette": 0.045,
+  "layers_dir": "layers",
+  "output_dir": "export",
+  "qa_dir": "qa",
+  "output_name": "castle_bedroom_60fps.mp4",
+  "camera_mode": "keyframes",
+  "camera": {
+    "amp_x": 5,
+    "amp_y": 0.5,
+    "dolly_z": 12,
+    "yaw_deg": 0,
+    "pitch_deg": 0
+  },
+  "camera_keyframes": [
+    {
+      "t": 0,
+      "x": -3,
+      "y": 0,
+      "z": 0,
+      "yaw_deg": 0,
+      "pitch_deg": 0,
+      "zoom": 1,
+      "ease": "smooth"
+    },
+    {
+      "t": 3,
+      "x": 3,
+      "y": 0,
+      "z": 9,
+      "yaw_deg": 0,
+      "pitch_deg": 0,
+      "zoom": 1,
+      "ease": "smooth"
+    },
+    {
+      "t": 6,
+      "x": -3,
+      "y": 0,
+      "z": 0,
+      "yaw_deg": 0,
+      "pitch_deg": 0,
+      "zoom": 1,
+      "ease": "smooth"
+    }
+  ],
+  "fx": {
+    "type": "none",
+    "count": 0,
+    "seed": 1
+  },
+  "layers": [
+    {
+      "id": "sea_cliffs_sunset",
+      "file": "01_sea_cliffs_sunset.png",
+      "label": "海崖与落日",
+      "z": 3400,
+      "visible": true,
+      "opacity": 1,
+      "blur_sigma": 0
+    },
+    {
+      "id": "courtyard",
+      "file": "02_courtyard.png",
+      "label": "庭院与露台",
+      "z": 2150,
+      "visible": true,
+      "opacity": 1,
+      "blur_sigma": 0
+    },
+    {
+      "id": "window_and_chamber",
+      "file": "03_window_and_chamber.png",
+      "label": "卧室与拱窗",
+      "z": 1650,
+      "visible": true,
+      "opacity": 1,
+      "blur_sigma": 0
+    },
+    {
+      "id": "crystal_chandelier",
+      "file": "04_crystal_chandelier.png",
+      "label": "水晶吊灯",
+      "z": 1180,
+      "visible": true,
+      "opacity": 1,
+      "blur_sigma": 0
+    },
+    {
+      "id": "canopy_bed",
+      "file": "05_canopy_bed.png",
+      "label": "帷幔大床",
+      "z": 660,
+      "visible": true,
+      "opacity": 1,
+      "blur_sigma": 0
+    }
+  ]
+}

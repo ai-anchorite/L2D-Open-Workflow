@@ -1,0 +1,8 @@
+{
+  "schema": "l2d_task/1.0",
+  "recipe": "recipe_b",
+  "asset_id": "goblin",
+  "title": "木棍哥布林",
+  "original_clean": "original_clean.png",
+  "aspect_ratio": "50:41"
+}

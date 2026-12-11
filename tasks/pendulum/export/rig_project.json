@@ -1,0 +1,179 @@
+{
+  "asset_id": "pendulum",
+  "canvas_size": [
+    256,
+    256
+  ],
+  "root_canvas": [
+    128.0,
+    226.0
+  ],
+  "schema": "l2d_rig_project/1.0",
+  "default_scale": 0.42,
+  "bones": [
+    {
+      "id": "Root",
+      "parent": "",
+      "part_id": "",
+      "pivot_canvas": [
+        128.0,
+        226.0
+      ],
+      "pivot_in_root": [
+        0.0,
+        0.0
+      ],
+      "tip_canvas": [
+        128.0,
+        126.0
+      ],
+      "local_pos": [
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 100.0,
+      "rest_angle_deg": -90.0,
+      "pivot_source": "ground_root",
+      "custom": false,
+      "helper": false
+    },
+    {
+      "id": "Body",
+      "parent": "Root",
+      "part_id": "frame",
+      "pivot_canvas": [
+        127.64,
+        130.22
+      ],
+      "pivot_in_root": [
+        -0.36,
+        -95.78
+      ],
+      "tip_canvas": [
+        208.7,
+        209.08
+      ],
+      "local_pos": [
+        -0.36,
+        -95.78
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 113.09,
+      "rest_angle_deg": 44.21,
+      "pivot_source": "child_centroid",
+      "custom": false,
+      "helper": false
+    },
+    {
+      "id": "Swing",
+      "parent": "Body",
+      "part_id": "bob",
+      "pivot_canvas": [
+        128.08,
+        50.16
+      ],
+      "pivot_in_root": [
+        0.08,
+        -175.84
+      ],
+      "tip_canvas": [
+        123.76,
+        180.92
+      ],
+      "local_pos": [
+        0.44,
+        -80.06
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 130.83,
+      "rest_angle_deg": 91.89,
+      "pivot_source": "overlap_centroid(204px)",
+      "custom": false,
+      "helper": false
+    }
+  ],
+  "parts": [
+    {
+      "id": "frame",
+      "bone_id": "Body",
+      "file": "parts/frame.png",
+      "z_index": 0,
+      "bounds_canvas": [
+        24,
+        30,
+        209,
+        205
+      ],
+      "bounds_in_root": [
+        -104.0,
+        -196.0,
+        209,
+        205
+      ],
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "bob",
+      "bone_id": "Swing",
+      "file": "parts/bob.png",
+      "z_index": 1,
+      "bounds_canvas": [
+        94,
+        34,
+        69,
+        179
+      ],
+      "bounds_in_root": [
+        -34.0,
+        -192.0,
+        69,
+        179
+      ],
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "name": "idle",
+      "fps": 24,
+      "duration": 2,
+      "loop": true,
+      "tracks": {
+        "Swing": {
+          "rotation": [
+            {
+              "v": -15,
+              "ease": "smooth",
+              "t": 0
+            },
+            {
+              "v": 15,
+              "ease": "smooth",
+              "t": 1
+            },
+            {
+              "v": -15,
+              "ease": "smooth",
+              "t": 2
+            }
+          ]
+        }
+      }
+    }
+  }
+}

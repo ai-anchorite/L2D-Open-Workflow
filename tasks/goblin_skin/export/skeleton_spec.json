@@ -1,0 +1,787 @@
+{
+  "schema": "l2d_skeleton/1.0",
+  "asset_id": "goblin_skin",
+  "canvas_size": [
+    1000,
+    820
+  ],
+  "root_canvas": [
+    444.88,
+    738.2
+  ],
+  "default_scale": 0.7,
+  "bones": [
+    {
+      "id": "Root",
+      "parent": "",
+      "part_id": "",
+      "pivot_canvas": [
+        444.88,
+        738.2
+      ],
+      "pivot_in_root": [
+        0.0,
+        0.0
+      ],
+      "tip_canvas": [
+        444.88,
+        638.2
+      ],
+      "local_pos": [
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 100.0,
+      "rest_angle_deg": -90.0,
+      "pivot_source": "ground_root"
+    },
+    {
+      "id": "RearThigh",
+      "parent": "Root",
+      "part_id": "rear_thigh",
+      "pivot_canvas": [
+        281.0,
+        579.76
+      ],
+      "pivot_in_root": [
+        -163.88,
+        -158.44
+      ],
+      "tip_canvas": [
+        228.64,
+        612.4
+      ],
+      "local_pos": [
+        -163.88,
+        -158.44
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 61.7,
+      "rest_angle_deg": 148.06,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "RearShin",
+      "parent": "RearThigh",
+      "part_id": "rear_shin",
+      "pivot_canvas": [
+        228.64,
+        612.4
+      ],
+      "pivot_in_root": [
+        -216.24,
+        -125.8
+      ],
+      "tip_canvas": [
+        202.12,
+        662.72
+      ],
+      "local_pos": [
+        -52.36,
+        32.64
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 56.88,
+      "rest_angle_deg": 117.79,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "RearFoot",
+      "parent": "RearShin",
+      "part_id": "rear_boot",
+      "pivot_canvas": [
+        202.12,
+        662.72
+      ],
+      "pivot_in_root": [
+        -242.76,
+        -75.48
+      ],
+      "tip_canvas": [
+        166.08,
+        729.36
+      ],
+      "local_pos": [
+        -26.52,
+        50.32
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 75.76,
+      "rest_angle_deg": 118.41,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "FrontThigh",
+      "parent": "Root",
+      "part_id": "front_thigh",
+      "pivot_canvas": [
+        452.36,
+        545.08
+      ],
+      "pivot_in_root": [
+        7.48,
+        -193.12
+      ],
+      "tip_canvas": [
+        472.76,
+        581.8
+      ],
+      "local_pos": [
+        7.48,
+        -193.12
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 42.01,
+      "rest_angle_deg": 60.95,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "FrontShin",
+      "parent": "FrontThigh",
+      "part_id": "front_shin",
+      "pivot_canvas": [
+        472.76,
+        581.8
+      ],
+      "pivot_in_root": [
+        27.88,
+        -156.4
+      ],
+      "tip_canvas": [
+        465.28,
+        648.44
+      ],
+      "local_pos": [
+        20.4,
+        36.72
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 67.06,
+      "rest_angle_deg": 96.4,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "FrontFoot",
+      "parent": "FrontShin",
+      "part_id": "front_boot",
+      "pivot_canvas": [
+        465.28,
+        648.44
+      ],
+      "pivot_in_root": [
+        20.4,
+        -89.76
+      ],
+      "tip_canvas": [
+        536.0,
+        715.76
+      ],
+      "local_pos": [
+        -7.48,
+        66.64
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 97.64,
+      "rest_angle_deg": 43.59,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "Pelvis",
+      "parent": "Root",
+      "part_id": "pelvis",
+      "pivot_canvas": [
+        320.44,
+        513.12
+      ],
+      "pivot_in_root": [
+        -124.44,
+        -225.08
+      ],
+      "tip_canvas": [
+        340.84,
+        455.32
+      ],
+      "local_pos": [
+        -124.44,
+        -225.08
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 61.29,
+      "rest_angle_deg": -70.56,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "Torso",
+      "parent": "Pelvis",
+      "part_id": "torso",
+      "pivot_canvas": [
+        332.68,
+        449.2
+      ],
+      "pivot_in_root": [
+        -112.2,
+        -289.0
+      ],
+      "tip_canvas": [
+        389.8,
+        288.04
+      ],
+      "local_pos": [
+        12.24,
+        -63.92
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 170.98,
+      "rest_angle_deg": -70.48,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "Head",
+      "parent": "Torso",
+      "part_id": "head",
+      "pivot_canvas": [
+        424.48,
+        288.72
+      ],
+      "pivot_in_root": [
+        -20.4,
+        -449.48
+      ],
+      "tip_canvas": [
+        458.48,
+        173.12
+      ],
+      "local_pos": [
+        91.8,
+        -160.48
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 120.5,
+      "rest_angle_deg": -73.61,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "OffArm",
+      "parent": "Torso",
+      "part_id": "off_arm",
+      "pivot_canvas": [
+        485.0,
+        346.52
+      ],
+      "pivot_in_root": [
+        40.12,
+        -391.68
+      ],
+      "tip_canvas": [
+        626.44,
+        382.56
+      ],
+      "local_pos": [
+        152.32,
+        -102.68
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 145.96,
+      "rest_angle_deg": 14.3,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "Shoulder",
+      "parent": "Torso",
+      "part_id": "upper_arm",
+      "pivot_canvas": [
+        327.24,
+        305.04
+      ],
+      "pivot_in_root": [
+        -117.64,
+        -433.16
+      ],
+      "tip_canvas": [
+        356.8,
+        405.3
+      ],
+      "local_pos": [
+        -5.44,
+        -144.16
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 104.53,
+      "rest_angle_deg": 73.57,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "Elbow",
+      "parent": "Shoulder",
+      "part_id": "forearm",
+      "pivot_canvas": [
+        356.8,
+        405.3
+      ],
+      "pivot_in_root": [
+        -88.08,
+        -332.9
+      ],
+      "tip_canvas": [
+        473.14,
+        383.38
+      ],
+      "local_pos": [
+        29.56,
+        100.26
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 118.38,
+      "rest_angle_deg": -10.67,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "Wrist",
+      "parent": "Elbow",
+      "part_id": "palm",
+      "pivot_canvas": [
+        473.14,
+        383.38
+      ],
+      "pivot_in_root": [
+        28.26,
+        -354.82
+      ],
+      "tip_canvas": [
+        515.88,
+        386.83
+      ],
+      "local_pos": [
+        116.34,
+        -21.92
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 42.88,
+      "rest_angle_deg": 4.62,
+      "pivot_source": "explicit_norm"
+    },
+    {
+      "id": "Club",
+      "parent": "Wrist",
+      "part_id": "club",
+      "pivot_canvas": [
+        515.88,
+        386.83
+      ],
+      "pivot_in_root": [
+        71.0,
+        -351.37
+      ],
+      "tip_canvas": [
+        705.36,
+        196.52
+      ],
+      "local_pos": [
+        42.74,
+        3.45
+      ],
+      "local_rot_deg": 0.0,
+      "local_scale": [
+        1.0,
+        1.0
+      ],
+      "length": 268.55,
+      "rest_angle_deg": -45.12,
+      "pivot_source": "explicit_norm"
+    }
+  ],
+  "parts": [
+    {
+      "id": "rear_boot",
+      "bone_id": "RearFoot",
+      "file": "parts/rear_boot.png",
+      "z_index": 0,
+      "bounds_canvas": [
+        118,
+        626,
+        124,
+        137
+      ],
+      "bounds_in_root": [
+        -326.88,
+        -112.2,
+        124,
+        137
+      ]
+    },
+    {
+      "id": "rear_shin",
+      "bone_id": "RearShin",
+      "file": "parts/rear_shin.png",
+      "z_index": 1,
+      "bounds_canvas": [
+        154,
+        567,
+        192,
+        119
+      ],
+      "bounds_in_root": [
+        -290.88,
+        -171.2,
+        192,
+        119
+      ]
+    },
+    {
+      "id": "rear_thigh",
+      "bone_id": "RearThigh",
+      "file": "parts/rear_thigh.png",
+      "z_index": 2,
+      "bounds_canvas": [
+        199,
+        543,
+        171,
+        78
+      ],
+      "bounds_in_root": [
+        -245.88,
+        -195.2,
+        171,
+        78
+      ]
+    },
+    {
+      "id": "front_boot",
+      "bone_id": "FrontFoot",
+      "file": "parts/front_boot.png",
+      "z_index": 3,
+      "bounds_canvas": [
+        414,
+        624,
+        177,
+        120
+      ],
+      "bounds_in_root": [
+        -30.88,
+        -114.2,
+        177,
+        120
+      ]
+    },
+    {
+      "id": "front_shin",
+      "bone_id": "FrontShin",
+      "file": "parts/front_shin.png",
+      "z_index": 4,
+      "bounds_canvas": [
+        369,
+        540,
+        198,
+        134
+      ],
+      "bounds_in_root": [
+        -75.88,
+        -198.2,
+        198,
+        134
+      ]
+    },
+    {
+      "id": "front_thigh",
+      "bone_id": "FrontThigh",
+      "file": "parts/front_thigh.png",
+      "z_index": 5,
+      "bounds_canvas": [
+        317,
+        504,
+        249,
+        109
+      ],
+      "bounds_in_root": [
+        -127.88,
+        -234.2,
+        249,
+        109
+      ]
+    },
+    {
+      "id": "pelvis",
+      "bone_id": "Pelvis",
+      "file": "parts/pelvis.png",
+      "z_index": 6,
+      "bounds_canvas": [
+        174,
+        415,
+        398,
+        195
+      ],
+      "bounds_in_root": [
+        -270.88,
+        -323.2,
+        398,
+        195
+      ]
+    },
+    {
+      "id": "off_arm",
+      "bone_id": "OffArm",
+      "file": "parts/off_arm.png",
+      "z_index": 7,
+      "bounds_canvas": [
+        438,
+        283,
+        238,
+        182
+      ],
+      "bounds_in_root": [
+        -6.88,
+        -455.2,
+        238,
+        182
+      ]
+    },
+    {
+      "id": "torso",
+      "bone_id": "Torso",
+      "file": "parts/torso.png",
+      "z_index": 8,
+      "bounds_canvas": [
+        152,
+        214,
+        349,
+        261
+      ],
+      "bounds_in_root": [
+        -292.88,
+        -524.2,
+        349,
+        261
+      ]
+    },
+    {
+      "id": "head",
+      "bone_id": "Head",
+      "file": "parts/head.png",
+      "z_index": 9,
+      "bounds_canvas": [
+        200,
+        62,
+        459,
+        267
+      ],
+      "bounds_in_root": [
+        -244.88,
+        -676.2,
+        459,
+        267
+      ]
+    },
+    {
+      "id": "upper_arm",
+      "bone_id": "Shoulder",
+      "file": "parts/upper_arm.png",
+      "z_index": 10,
+      "bounds_canvas": [
+        265,
+        259,
+        137,
+        189
+      ],
+      "bounds_in_root": [
+        -179.88,
+        -479.2,
+        137,
+        189
+      ]
+    },
+    {
+      "id": "forearm",
+      "bone_id": "Elbow",
+      "file": "parts/forearm.png",
+      "z_index": 11,
+      "bounds_canvas": [
+        318,
+        360,
+        166,
+        127
+      ],
+      "bounds_in_root": [
+        -126.88,
+        -378.2,
+        166,
+        127
+      ]
+    },
+    {
+      "id": "club",
+      "bone_id": "Club",
+      "file": "parts/club.png",
+      "z_index": 12,
+      "bounds_canvas": [
+        452,
+        157,
+        296,
+        306
+      ],
+      "bounds_in_root": [
+        7.12,
+        -581.2,
+        296,
+        306
+      ]
+    },
+    {
+      "id": "palm",
+      "bone_id": "Wrist",
+      "file": "parts/palm.png",
+      "z_index": 13,
+      "bounds_canvas": [
+        457,
+        327,
+        113,
+        109
+      ],
+      "bounds_in_root": [
+        12.12,
+        -411.2,
+        113,
+        109
+      ]
+    }
+  ],
+  "b01_joint_overlap": {
+    "pass": true,
+    "joints": {
+      "RearShin": {
+        "pass": true,
+        "rest_overlap_px": 1859,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      },
+      "RearFoot": {
+        "pass": true,
+        "rest_overlap_px": 1179,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      },
+      "FrontShin": {
+        "pass": true,
+        "rest_overlap_px": 2250,
+        "rest_probe_cov": 0.985,
+        "min_rot_probe_cov": 0.987,
+        "worst_angle_deg": 25.0
+      },
+      "FrontFoot": {
+        "pass": true,
+        "rest_overlap_px": 1173,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      },
+      "Torso": {
+        "pass": true,
+        "rest_overlap_px": 3404,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      },
+      "Head": {
+        "pass": true,
+        "rest_overlap_px": 3255,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      },
+      "OffArm": {
+        "pass": true,
+        "rest_overlap_px": 1451,
+        "rest_probe_cov": 0.972,
+        "min_rot_probe_cov": 0.964,
+        "worst_angle_deg": 45.0
+      },
+      "Shoulder": {
+        "pass": true,
+        "rest_overlap_px": 12823,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      },
+      "Elbow": {
+        "pass": true,
+        "rest_overlap_px": 2869,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      },
+      "Wrist": {
+        "pass": true,
+        "rest_overlap_px": 0,
+        "rest_probe_cov": 0.997,
+        "min_rot_probe_cov": 0.874,
+        "worst_angle_deg": -45.0
+      },
+      "Club": {
+        "pass": true,
+        "rest_overlap_px": 0,
+        "rest_probe_cov": 1.0,
+        "min_rot_probe_cov": 1.0,
+        "worst_angle_deg": 0.0
+      }
+    },
+    "qa_sheet": "qa/b01_joint_overlap.png"
+  }
+}

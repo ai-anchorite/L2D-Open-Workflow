@@ -1,0 +1,56 @@
+{
+  "schema": "l2d_spritesheet/1.0",
+  "animation": "attack",
+  "sheet_file": "attack_sheet.png",
+  "fps": 24,
+  "frame_count": 25,
+  "duration_sec": 1.042,
+  "hframes": 6,
+  "vframes": 5,
+  "cell_size": [
+    356,
+    450
+  ],
+  "sheet_size": [
+    2136,
+    2250
+  ],
+  "union_crop_from_source": [
+    179,
+    148,
+    356,
+    450
+  ],
+  "source_frame_size": [
+    768,
+    640
+  ],
+  "transparent_rgba": true,
+  "frames": [
+    "attack_000.png",
+    "attack_001.png",
+    "attack_002.png",
+    "attack_003.png",
+    "attack_004.png",
+    "attack_005.png",
+    "attack_006.png",
+    "attack_007.png",
+    "attack_008.png",
+    "attack_009.png",
+    "attack_010.png",
+    "attack_011.png",
+    "attack_012.png",
+    "attack_013.png",
+    "attack_014.png",
+    "attack_015.png",
+    "attack_016.png",
+    "attack_017.png",
+    "attack_018.png",
+    "attack_019.png",
+    "attack_020.png",
+    "attack_021.png",
+    "attack_022.png",
+    "attack_023.png",
+    "attack_024.png"
+  ]
+}

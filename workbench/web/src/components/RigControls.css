@@ -1,0 +1,109 @@
+.rig-side {
+  display:flex; flex-direction:column; min-height:0; min-width:0;
+  overflow:hidden; background:var(--panel);
+}
+.rig-outline {border-right:1px solid var(--line)}
+.rig-inspector {border-left:1px solid var(--line)}
+.rig-side h2,.rig-transport h2 {font-size:14px; letter-spacing:.025em}
+.rig-side h2 {padding:10px 12px; border-bottom:1px solid var(--line)}
+.rig-side .tabs {font-size:12px}
+.rig-side-scroll,.rig-track-scroll {min-height:0; overflow:auto; overscroll-behavior:contain; flex:1}
+.rig-tree-node {
+  display:flex; align-items:center; gap:7px; width:100%; min-height:27px;
+  background:transparent; border:0; border-radius:0; text-align:left; font:12px var(--mono);
+}
+.rig-tree-node span,.rig-layer-name,.rig-track-name {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.rig-tree-node i,.rig-track-legend b {color:var(--cyan); font-style:normal}
+.rig-tree-node small {margin-left:auto; font:10px system-ui; color:var(--muted)}
+.rig-tree-node[aria-pressed=true],.rig-track-name[aria-pressed=true] {box-shadow:inset 2px 0 var(--amber)}
+.rig-actions,.rig-transport,.rig-button-group {display:flex; gap:5px; align-items:center}
+.rig-outline>.rig-actions,.rig-layer-binding {border-top:1px solid var(--line); padding:8px}
+.rig-actions button,.rig-transport button,.rig-transport select {font-size:12px; min-height:26px; padding:2px 7px}
+.rig-layer-row {display:flex; align-items:center; gap:2px; padding:2px 5px; border-bottom:1px solid #1e2736}
+.rig-layer-row[data-picked=true] {background:#27241d}
+.rig-layer-row button {font-size:11px; padding:0 4px; min-height:23px}
+.rig-layer-row .rig-layer-name {flex:1; min-width:0; font:12px var(--mono); text-align:left; background:transparent; border:0}
+.rig-layer-binding label,.rig-field {display:grid; gap:4px; font-size:12px}
+.rig-layer-binding .rig-actions {margin-top:5px}
+.rig-layer-binding small {margin-right:auto}
+.rig-settings {padding:9px 12px 12px; display:grid; gap:8px; border-bottom:1px solid var(--line)}
+.rig-settings h3 {margin:0 0 2px}
+.rig-bone-title {font:600 14px var(--mono); color:var(--cyan); overflow-wrap:anywhere}
+.rig-settings .check {margin:0}
+.rig-settings select,.rig-layer-binding select {width:100%; min-height:26px; padding:2px 5px; font-size:12px}
+.rig-number {display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12px}
+.rig-number input {width:86px; padding:3px 5px; font:12px var(--mono)}
+.rig-slider input[type=range] {width:100%; display:block; margin:5px 0 1px}
+.rig-num-pair {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+.rig-num-pair .rig-number {align-items:stretch; flex-direction:column; gap:3px}
+.rig-num-pair input {width:100%}
+.rig-timeline {
+  height:205px; min-height:0; flex:0 0 205px; min-width:0; display:flex;
+  flex-direction:column; border-top:1px solid #38465b; background:var(--panel);
+}
+.rig-transport {min-height:38px; padding:4px 12px; gap:7px; border-bottom:1px solid var(--line); overflow-x:auto}
+.rig-transport>* {flex-shrink:0; white-space:nowrap}
+.rig-transport h2 {margin-right:6px}
+.rig-button-group {gap:2px}
+.rig-transport output {margin-left:auto; font-size:12px; color:var(--amber)}
+.rig-transport .rig-autokey[aria-pressed=true] {color:#ff9993; background:#402226; border-color:#945351}
+.rig-track-row {display:grid; grid-template-columns:154px minmax(0,1fr); border-bottom:1px solid #202a3a}
+.rig-track-row[data-picked=true] {background:#211f1b}
+.rig-track-row .rig-track-name {
+  display:block; border:0; border-radius:0; text-align:left; min-height:25px;
+  padding:2px 12px; font:12px var(--mono); color:var(--muted); background:transparent;
+}
+.rig-track-row .rig-track-name[aria-pressed=true] {color:var(--amber)}
+.rig-track-body {padding:0 15px; border-left:1px solid var(--line)}
+.rig-ruler-row {position:sticky; top:0; z-index:2; background:#171e29}
+.rig-track-legend {display:flex; align-items:center; gap:5px; padding:3px 12px; font-size:11px; color:var(--muted)}
+.rig-track-legend i {font-style:normal; color:var(--amber)}
+.rig-track-legend b {margin-left:7px}
+.rig-ruler,.rig-key-lane {
+  position:relative; height:100%; touch-action:none; user-select:none;
+  background:repeating-linear-gradient(90deg,#2c384a 0 1px,transparent 1px 12.5%);
+}
+.rig-ruler {height:25px; cursor:ew-resize}
+.rig-ruler-tick {position:absolute; bottom:3px; transform:translateX(-50%); font:10px var(--mono); color:#b2c1d4; pointer-events:none}
+.rig-key-lane {min-height:25px}
+.rig-playhead-line,.rig-playhead-cap {position:absolute; top:0; bottom:-1px; width:1px; background:var(--amber); pointer-events:none}
+.rig-playhead-cap::after {
+  content:""; position:absolute; bottom:0; width:8px; height:6px; transform:translateX(-45%);
+  background:var(--amber); clip-path:polygon(0 0,100% 0,50% 100%);
+}
+.rig-key-lane .rig-diamond {
+  position:absolute; display:grid; place-items:center; transform:translateX(-50%);
+  margin:0; padding:0; width:16px; height:13px; min-height:0; font:12px/1 var(--mono);
+  border:0; background:transparent; color:var(--amber); touch-action:none; cursor:ew-resize;
+}
+.rig-key-lane .rig-diamond.rotation {top:0}
+.rig-key-lane .rig-diamond.position {bottom:0; color:var(--cyan)}
+.rig-key-lane .rig-diamond[aria-pressed=true],.rig-key-lane .rig-diamond:hover {color:white; text-shadow:0 0 4px currentColor}
+@media(max-width:900px) {
+  .rig-settings {padding-inline:7px}
+  .rig-track-row {grid-template-columns:115px minmax(0,1fr)}
+  .rig-transport {padding-inline:6px}
+}
+
+
+.rig-action-bar {min-width:0;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px}
+.rig-action-row,.rig-clip-pills,.rig-clip-pills>span,.rig-action-row label,.rig-rename {display:flex;align-items:center;gap:5px}
+.rig-action-row {height:41px;padding:0 10px;gap:8px;white-space:nowrap}
+.rig-action-row strong {font-weight:600;color:var(--muted)}
+.rig-action-row button,.rig-action-row select {font-size:12px;padding:3px 7px}
+.rig-clip-pills {align-self:stretch;min-width:0;flex:1;overflow-x:auto;scrollbar-width:thin}
+.rig-clip-pills>* {flex:none}
+.rig-clip-pills>span {gap:2px}
+.rig-pill {position:relative;border-radius:12px;overflow:hidden;padding:3px 9px}
+.rig-pill small,.rig-pill kbd {font:11px var(--mono);color:var(--muted)}
+.rig-pill kbd {display:inline-block;padding:0 4px;border-radius:3px;background:#10151f;border:1px solid var(--line);margin-right:2px}
+.rig-action-bar button[aria-pressed="true"] {border-color:var(--amber);color:var(--amber)}
+.rig-action-bar button[aria-expanded="true"] {border-color:var(--cyan);color:var(--cyan)}
+.rig-pill i {position:absolute;left:0;bottom:0;height:2px;background:var(--cyan)}
+.rig-queue-row {height:36px;border-top:1px solid var(--line)}
+.rig-queue-row button[aria-pressed="true"] {border-color:var(--cyan);color:var(--cyan)}
+.rig-queue-hint {font-size:11px;color:var(--muted)}
+.rig-rename label {display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.rig-rename input {min-width:0;width:0;flex:1}
+
+.rig-key-lane .rig-diamond.stretch {top:35%;color:#b8ef80;}

@@ -1,0 +1,36 @@
+{
+  "asset_id": "pendulum",
+  "parts": [
+    {
+      "id": "frame",
+      "bone_id": "Body",
+      "source_file": "frame.png",
+      "z_index": 0
+    },
+    {
+      "id": "bob",
+      "bone_id": "Swing",
+      "source_file": "bob.png",
+      "z_index": 1
+    }
+  ],
+  "bones": [
+    {
+      "id": "Root"
+    },
+    {
+      "id": "Body",
+      "parent": "Root",
+      "part_id": "frame"
+    },
+    {
+      "id": "Swing",
+      "parent": "Body",
+      "part_id": "bob",
+      "pivot_norm": [
+        0.5,
+        0.19
+      ]
+    }
+  ]
+}

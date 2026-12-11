@@ -1,0 +1,9 @@
+.rig-stage-panel {overflow:hidden}
+.rig-stage-panel .stage-tools,.rig-stage-panel .overlay-tools {background:var(--panel)}
+.rig-stage-panel .tools strong,.rig-stage-panel .overlay-tools button {font-size:12px}
+.rig-stage-panel .tools strong {padding:4px 8px;color:var(--amber)}
+.rig-stage-panel .tools output {padding-right:4px;color:var(--muted);font-size:11px}
+.rig-viewport {user-select:none;cursor:crosshair}
+.rig-viewport canvas {width:100%;height:100%;display:block}
+.rig-viewport.night {background:radial-gradient(ellipse at 74% 65%,#49413b55,transparent 56%),linear-gradient(#101823 0%,#243240 65%,#443c37 83%,#282522)}
+.rig-texture-status {position:absolute;left:10px;bottom:8px;padding:4px 8px;background:#111620dc;border:1px solid var(--line);color:var(--muted);font-size:12px;pointer-events:none}

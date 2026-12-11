@@ -1,0 +1,67 @@
+{
+  "schema": "l2d_spritesheet/1.0",
+  "animation": "sweep",
+  "sheet_file": "sweep_sheet.png",
+  "fps": 30,
+  "frame_count": 36,
+  "duration_sec": 1.2,
+  "hframes": 6,
+  "vframes": 6,
+  "cell_size": [
+    402,
+    382
+  ],
+  "sheet_size": [
+    2412,
+    2292
+  ],
+  "union_crop_from_source": [
+    179,
+    216,
+    402,
+    382
+  ],
+  "source_frame_size": [
+    768,
+    640
+  ],
+  "transparent_rgba": true,
+  "frames": [
+    "sweep_000.png",
+    "sweep_001.png",
+    "sweep_002.png",
+    "sweep_003.png",
+    "sweep_004.png",
+    "sweep_005.png",
+    "sweep_006.png",
+    "sweep_007.png",
+    "sweep_008.png",
+    "sweep_009.png",
+    "sweep_010.png",
+    "sweep_011.png",
+    "sweep_012.png",
+    "sweep_013.png",
+    "sweep_014.png",
+    "sweep_015.png",
+    "sweep_016.png",
+    "sweep_017.png",
+    "sweep_018.png",
+    "sweep_019.png",
+    "sweep_020.png",
+    "sweep_021.png",
+    "sweep_022.png",
+    "sweep_023.png",
+    "sweep_024.png",
+    "sweep_025.png",
+    "sweep_026.png",
+    "sweep_027.png",
+    "sweep_028.png",
+    "sweep_029.png",
+    "sweep_030.png",
+    "sweep_031.png",
+    "sweep_032.png",
+    "sweep_033.png",
+    "sweep_034.png",
+    "sweep_035.png"
+  ]
+}

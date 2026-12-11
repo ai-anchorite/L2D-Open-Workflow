@@ -1,0 +1,544 @@
+"""Serve the local L2D workbench API and compiled SPA."""
+import argparse
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+import mimetypes
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from threading import RLock
+from urllib.parse import quote, unquote
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from core.bake_25d_video import ffmpeg_bin
+from core.mesh_builder import SCHEMA, atomic_bytes, build_mesh_rig, read_json, write_json
+from core.rig_project_builder import build_rig_project, finite, validate_rig_project
+from workbench.library_store import LibraryStore
+
+ORIGINS = {"http://127.0.0.1:5173", "http://localhost:5173"}
+
+
+def safe_path(base, *parts):
+    for part in parts:
+        if (not part or part.endswith((" ", ".")) or any(c in part for c in '\\/:*?"<>|')
+                or any(ord(c) < 32 for c in part)
+                or (hasattr(os.path, "isreserved") and os.path.isreserved(part))):
+            raise PermissionError("Invalid path component")
+    path = base.joinpath(*parts).resolve()
+    if not path.is_relative_to(base):
+        raise PermissionError("Path outside workspace")
+    return path
+
+
+def validate_rig(rig):
+    if not isinstance(rig, dict) or rig.get("schema") != SCHEMA:
+        raise ValueError("Expected mesh rig schema 2.0")
+    def numbers(value, length):
+        return (isinstance(value, list) and len(value) == length
+                and all(type(x) in (float, int) and math.isfinite(x) for x in value))
+
+    if not numbers(rig.get("canvas"), 2) or min(rig["canvas"]) <= 0:
+        raise ValueError("Invalid canvas")
+    known = set()
+    if not isinstance(rig.get("bones"), list) or not rig["bones"]:
+        raise ValueError("Missing skeleton")
+    for bone in rig["bones"]:
+        if (not isinstance(bone, dict) or not isinstance(bone.get("id"), str) or bone["id"] in known
+                or bone.get("parent") not in (None, "", *known)
+                or not all(numbers(bone.get(key), 2) for key in ("head", "tail"))):
+            raise ValueError("Invalid bone hierarchy")
+        known.add(bone["id"])
+    def check_mesh(mesh):
+        if not isinstance(mesh, dict) or not isinstance(mesh.get("vertices"), list):
+            raise ValueError("Missing part mesh")
+        n = len(mesh["vertices"]) // 2
+        ids, tri = mesh.get("bone_ids"), mesh.get("triangles")
+        if (n < 3 or not numbers(mesh["vertices"], 2*n) or not numbers(mesh.get("uvs"), 2*n)
+                or not all(0 <= u <= 1 for u in mesh["uvs"])
+                or not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i in known for i in ids)
+                or not isinstance(tri, list) or not tri or len(tri) % 3
+                or not all(type(i) is int and 0 <= i < n for i in tri)):
+            raise ValueError("Invalid mesh geometry or bindings")
+        idx, weights = mesh.get("skin_indices"), mesh.get("skin_weights")
+        if (not isinstance(idx, list) or len(idx) != 4*n
+                or not all(type(i) is int and 0 <= i < len(ids) for i in idx)
+                or not numbers(weights, 4*n) or min(weights) < 0
+                or any(abs(sum(weights[i:i+4])-1) > .0001 for i in range(0, 4*n, 4))):
+            raise ValueError("Invalid skin weights")
+
+    if not isinstance(rig.get("parts"), list) or not rig["parts"]:
+        raise ValueError("Missing parts")
+    for part in rig["parts"]:
+        check_mesh(part.get("mesh") if isinstance(part, dict) else None)
+    if "slot_groups" in rig and rig["slot_groups"] is not None:
+        if not isinstance(rig["slot_groups"], list):
+            raise ValueError("Invalid slot_groups")
+        for group in rig["slot_groups"]:
+            if not isinstance(group, dict) or not isinstance(group.get("options"), list):
+                raise ValueError("Invalid slot group")
+            for opt in group["options"]:
+                if not isinstance(opt, dict) or not isinstance(opt.get("parts"), dict):
+                    raise ValueError("Invalid slot option")
+                for ov in opt["parts"].values():
+                    if isinstance(ov, dict) and ov.get("mesh") is not None:
+                        check_mesh(ov["mesh"])
+
+
+def run_qa(task, recipe):
+    cmd = [sys.executable, str(ROOT / "core/qa_verify.py"), "--task-dir", str(task)]
+    if recipe in ("recipe_a", "recipe_b"):
+        cmd.append("--all-transparent")
+    report = task / "qa/qa_report.json"
+    if report.is_file() and not (task / "rig_blueprint.json").is_file():
+        order = [row["file"] for row in read_json(report).get("layers", [])]
+        if order and all(safe_path(task / "layers", name).is_file() for name in order):
+            cmd.extend(["--order", *order])
+    proc = subprocess.run(cmd, capture_output=True, encoding="utf-8",
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    # Gate failures exit 1 and still produce a complete report.
+    if proc.returncode in (0, 1) and proc.stdout.strip():
+        return json.loads(proc.stdout)
+    raise ValueError(proc.stderr.strip() or "QA did not produce a report")
+
+
+def godot_console():
+    path = os.environ.get("L2D_GODOT_CONSOLE") or shutil.which("godot")
+    if path and Path(path).is_file():
+        return str(path)
+    raise OSError("Set L2D_GODOT_CONSOLE to the Godot executable.")
+
+
+def run_pipeline(args):
+    proc = subprocess.run(args, capture_output=True, encoding="utf-8-sig", errors="replace",
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    if proc.returncode or "SCRIPT ERROR:" in proc.stderr or "ERROR:" in proc.stderr:
+        raise OSError((proc.stderr or proc.stdout or f"Process exited {proc.returncode}")[-3000:])
+    return proc.stdout
+
+
+def export_godot(runtime, project_file, project):
+    asset_id = project["asset_id"]
+    parts = safe_path(runtime, "assets", asset_id, "parts")
+    parts.mkdir(parents=True, exist_ok=True)
+    source = safe_path(project_file.parent, "parts")
+    textures = {file.name: safe_path(source, file.name) for file in source.glob("*.png")}
+    for part in project["parts"]:
+        if Path(part["file"]).name not in textures:
+            raise ValueError(f"Missing texture {part['file']}")
+    needs_import = False
+    for name, file in textures.items():
+        target = safe_path(parts, name)
+        sidecar = safe_path(parts, name + ".import")
+        src = file.stat()
+        dst = target.stat() if target.is_file() else None
+        if dst is None or (src.st_size, src.st_mtime_ns) != (dst.st_size, dst.st_mtime_ns):
+            shutil.copy2(file, target)
+            # An existing import describes the old pixels. Invalidate it before the batch import.
+            sidecar.unlink(missing_ok=True)
+        needs_import |= not sidecar.is_file()
+    godot = [godot_console(), "--path", str(runtime)]
+    if needs_import:
+        run_pipeline([*godot, "--headless", "--import", "--quit"])
+    filename = asset_id + "_rig.tscn"
+    dest = safe_path(runtime, "exports", filename)
+    res = "res://exports/" + filename
+    run_pipeline([*godot, "--headless", "--script", "res://addons/l2d_kit/rig_importer.gd", "--",
+                  "--rig-project", str(project_file), "--res-parts", f"res://assets/{asset_id}/parts", "--out", res])
+    return dict(ok=True, tscn=str(dest), res_path=res, clips=list(project["clips"]))
+
+
+def bake_spritesheet(runtime, task, path, project, options):
+    if not isinstance(options, dict):
+        raise ValueError("Expected bake options")
+    clip = options.get("clip")
+    if not isinstance(clip, str) or clip not in project["clips"]:
+        raise ValueError("Unknown clip")
+    frames = safe_path(task, "export", "frames", clip)
+    fps = options.get("fps", 24)
+    scale = options.get("scale", .64)
+    size = options.get("size", "1280x960")
+    anchor = options.get("anchor", "0.45,0.89")
+    if type(fps) is not int or fps <= 0 or not finite(scale) or scale <= 0:
+        raise ValueError("Expected positive fps and scale")
+    if not isinstance(size, str) or not re.fullmatch(r"[1-9]\d*x[1-9]\d*", size):
+        raise ValueError("Expected WIDTHxHEIGHT")
+    if not isinstance(anchor, str) or len(anchor.split(",")) != 2 or not all(
+            math.isfinite(float(v)) for v in anchor.split(",")):
+        raise ValueError("Expected finite anchor x,y")
+    scene = export_godot(runtime, path, project)
+    sheets = safe_path(task, "export", "spritesheet")
+    qa = safe_path(task, "qa", f"baked_{clip}_contact.png")
+    frames.parent.mkdir(parents=True, exist_ok=True)
+    # Stage both tools' outputs so failed bakes preserve the last successful bake.
+    with TemporaryDirectory(dir=frames.parent) as tmp:
+        stage = Path(tmp)
+        run_pipeline([godot_console(), "--path", str(runtime), "--resolution", "640x480", "--script",
+                      "res://addons/l2d_kit/frame_baker.gd", "--", "--scene", scene["res_path"],
+                      "--anim", clip, "--fps", str(fps), "--size", size, "--scale", str(scale),
+                      "--anchor", anchor, "--out", str(stage / "frames")])
+        result = json.loads(run_pipeline([sys.executable, str(ROOT / "core/pack_spritesheet.py"),
+                            "--frames-dir", str(stage / "frames"), "--out-dir", str(stage),
+                            "--anim", clip, "--fps", str(fps), "--qa-contact", str(stage / qa.name)]))
+        frames.mkdir(exist_ok=True)
+        for old in frames.glob("*.png"):
+            safe_path(frames, old.name).unlink()
+        for file in (stage / "frames").iterdir():
+            file.replace(safe_path(frames, file.name))
+        sheets.mkdir(parents=True, exist_ok=True)
+        qa.parent.mkdir(parents=True, exist_ok=True)
+        response = {k: result[k] for k in ("frame_count", "grid", "cell_size", "sheet_size")}
+        for key in ("sheet", "manifest", "qa_contact"):
+            file = Path(result[key])
+            target = qa if key == "qa_contact" else safe_path(sheets, file.name)
+            file.replace(target)
+            response[key + "_url"] = "/files/" + quote(task.name) + "/" + quote(target.relative_to(task).as_posix())
+    return dict(ok=True, clip=clip, **response)
+
+
+def validate_scene_config(cfg, task):
+    if not isinstance(cfg, dict):
+        raise ValueError("Expected scene_config object")
+    for k in ("width", "height", "fps"):
+        if type(cfg.get(k)) is not int or cfg[k] <= 0:
+            raise ValueError(f"Expected positive integer {k}")
+    for k in ("duration", "focal_length", "base_zoom"):
+        if not finite(cfg.get(k)) or cfg[k] <= 0:
+            raise ValueError(f"Expected positive number {k}")
+    if not finite(cfg.get("vignette", 0.0)) or not 0 <= cfg.get("vignette", 0.0) <= 1:
+        raise ValueError("Expected vignette in [0, 1]")
+    layers_dir = safe_path(task, cfg.get("layers_dir", "layers"))
+    safe_path(task, cfg.get("output_dir", "export"))
+    safe_path(task, cfg.get("qa_dir", "qa"))
+    out_name = cfg.get("output_name", "parallax_25d_60fps.mp4")
+    if not isinstance(out_name, str) or not out_name.lower().endswith(".mp4"):
+        raise ValueError("output_name must end with .mp4")
+    safe_path(task, cfg.get("output_dir", "export"), out_name)
+    layers = cfg.get("layers")
+    if not isinstance(layers, list) or not layers:
+        raise ValueError("Expected non-empty layers array")
+    for layer in layers:
+        if not isinstance(layer, dict) or not isinstance(layer.get("file"), str):
+            raise ValueError("Invalid layer entry")
+        if not safe_path(layers_dir, layer["file"]).is_file():
+            raise ValueError(f"Missing layer file {layer['file']}")
+        if not finite(layer.get("z")) or layer["z"] <= 0:
+            raise ValueError("Layer z must be positive")
+        if "opacity" in layer and (not finite(layer["opacity"]) or not 0 <= layer["opacity"] <= 1):
+            raise ValueError("Layer opacity must be in [0, 1]")
+        if "blur_sigma" in layer and (not finite(layer["blur_sigma"]) or layer["blur_sigma"] < 0):
+            raise ValueError("Layer blur_sigma must be >= 0")
+        if "scale" in layer and (not finite(layer["scale"]) or layer["scale"] <= 0):
+            raise ValueError("Layer scale must be positive")
+    if cfg.get("camera_mode") not in (None, "orbit", "keyframes"):
+        raise ValueError("Invalid camera_mode")
+    kfs = cfg.get("camera_keyframes")
+    if kfs is not None:
+        if not isinstance(kfs, list):
+            raise ValueError("Expected camera_keyframes array")
+        prev = -1.0
+        for kf in kfs:
+            if (not isinstance(kf, dict) or not finite(kf.get("t")) or not 0 <= kf["t"] <= cfg["duration"]
+                    or kf["t"] <= prev
+                    or not all(finite(kf.get(k, 0.0)) for k in ("x", "y", "z", "yaw_deg", "pitch_deg", "zoom"))
+                    or kf.get("zoom", 1.0) <= 0
+                    or kf.get("ease", "smooth") not in ("smooth", "linear", "ease_in", "ease_out")):
+                raise ValueError("Invalid camera keyframe")
+            prev = kf["t"]
+    lights = cfg.get("lights")
+    if lights is not None:
+        if (not isinstance(lights, dict) or type(lights.get("enabled", False)) is not bool
+                or not isinstance(lights.get("pos"), list) or len(lights["pos"]) != 2
+                or not all(finite(v) for v in lights["pos"]) or not finite(lights.get("z", 2800))
+                or lights.get("z", 2800) <= 0):
+            raise ValueError("Invalid lights configuration")
+    actor = cfg.get("actor")
+    if actor is not None:
+        if (not isinstance(actor, dict) or type(actor.get("enabled", False)) is not bool
+                or not finite(actor.get("z", 820)) or actor.get("z", 820) <= 0
+                or not finite(actor.get("scale", 0.85)) or actor.get("scale", 0.85) <= 0
+                or not isinstance(actor.get("anchor", [0.5, 0.96]), list)
+                or len(actor.get("anchor", [0.5, 0.96])) != 2
+                or not all(finite(v) for v in actor.get("anchor", [0.5, 0.96]))):
+            raise ValueError("Invalid actor configuration")
+
+
+def bake_cutscene_video(task, cfg_path, cfg, options):
+    if not isinstance(options, dict):
+        options = {}
+    ogv = bool(options.get("ogv", False))
+    snap_b64 = options.get("actor_snapshot_b64")
+    if isinstance(snap_b64, str) and snap_b64:
+        raw_b64 = snap_b64.split(",", 1)[-1]
+        png_bytes = base64.b64decode(raw_b64)
+        if len(png_bytes) > 20 * 1024 * 1024:
+            raise ValueError("Actor snapshot exceeds 20MB limit")
+        snap_path = safe_path(task, cfg.get("output_dir", "export"), "_actor_snapshot.png")
+        atomic_bytes(snap_path, png_bytes)
+    cmd = [sys.executable, str(ROOT / "core/bake_25d_video.py"), "--config", str(cfg_path)]
+    if ogv:
+        cmd.append("--ogv")
+    result = json.loads(run_pipeline(cmd))
+    mp4 = Path(result["mp4"])
+    ogv_p = Path(result["ogv"]) if result.get("ogv") else None
+    kf = Path(result["keyframes_sheet"])
+    url_for = lambda p: "/files/" + quote(task.name) + "/" + quote(p.relative_to(task).as_posix())
+    return {
+        "ok": True,
+        "mp4_url": url_for(mp4),
+        "ogv_url": url_for(ogv_p) if ogv_p and ogv_p.is_file() else None,
+        "keyframes_url": url_for(kf) if kf.is_file() else None,
+        "frames": result["frames"],
+        "fps": result["fps"],
+        "size": result["size"],
+    }
+
+
+def transcode_cutscene_video(task, cfg, webm_bytes, ogv=False):
+    if not webm_bytes or len(webm_bytes) > 128 * 1024 * 1024:
+        raise ValueError("Invalid recorded video size")
+    out_dir = safe_path(task, cfg.get("output_dir", "export"))
+    qa_dir = safe_path(task, cfg.get("qa_dir", "qa"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    qa_dir.mkdir(parents=True, exist_ok=True)
+    mp4 = safe_path(out_dir, cfg.get("output_name", "parallax_25d_60fps.mp4"))
+    ff = ffmpeg_bin()
+    with TemporaryDirectory(dir=out_dir) as tmp:
+        src = Path(tmp) / "capture.webm"
+        src.write_bytes(webm_bytes)
+        run_pipeline([
+            ff, "-y", "-loglevel", "error", "-i", str(src),
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "17",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4),
+        ])
+        ogv_p = None
+        if ogv:
+            ogv_p = mp4.with_suffix(".ogv")
+            run_pipeline([ff, "-y", "-loglevel", "error", "-i", str(mp4), "-c:v", "libtheora", "-q:v", "9", "-an", str(ogv_p)])
+    url_for = lambda p: "/files/" + quote(task.name) + "/" + quote(p.relative_to(task).as_posix())
+    return {
+        "ok": True,
+        "mp4_url": url_for(mp4),
+        "ogv_url": url_for(ogv_p) if ogv_p and ogv_p.is_file() else None,
+        "keyframes_url": None,
+        "frames": int(round(cfg["fps"] * cfg["duration"])),
+        "fps": cfg["fps"],
+        "size": [cfg["width"], cfg["height"]],
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def end_headers(self):
+        if self.headers.get("Origin") in ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Access-Control-Allow-Methods", "GET, PATCH, PUT, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Vary", "Origin")
+        super().end_headers()
+
+    def respond(self, data, status=200):
+        body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def serve_file(self, path):
+        if not path.is_file():
+            raise FileNotFoundError("File not found")
+        size = path.stat().st_size
+        ctype = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        rng = self.headers.get("Range")
+        if rng and rng.startswith("bytes="):
+            start_s, _, end_s = rng[6:].partition("-")
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else size - 1
+            start = max(0, min(start, size - 1))
+            end = max(start, min(end, size - 1))
+            length = end - start + 1
+            with path.open("rb") as stream:
+                stream.seek(start)
+                data = stream.read(length)
+            self.send_response(206)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        with path.open("rb") as stream:
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            shutil.copyfileobj(stream, self.wfile)
+
+    def body(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if not 0 < length <= 64*1024*1024:
+            raise ValueError("Invalid JSON body length")
+        return json.loads(self.rfile.read(length).decode("utf-8-sig"))
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.end_headers()
+
+    def dispatch(self):
+        raw = unquote(self.path.partition("?")[0], errors="strict")
+        pieces = raw[1:].split("/") if raw != "/" else []
+        if pieces and pieces[-1] == "":
+            pieces.pop()
+        store = self.server.store
+        method = self.command
+        if not raw.startswith("/"):
+            raise PermissionError("Absolute request target")
+        if pieces:
+            safe_path(store.root, *pieces)
+        if pieces[:1] == ["api"]:
+            with self.server.edit_lock:
+                if pieces == ["api", "health"] and method == "GET":
+                    return self.respond(dict(ok=True, root=str(store.root), version="1.0"))
+                if pieces == ["api", "library"] and method == "GET":
+                    return self.respond(store.scan())
+                if pieces[:2] == ["api", "library"] and len(pieces) == 3 and method == "PATCH":
+                    return self.respond(store.patch(pieces[2], self.body()))
+                if pieces[:2] == ["api", "asset"] and len(pieces) == 4:
+                    asset = store.asset(pieces[2])
+                    task = safe_path(store.root, "tasks", asset["task_dir"])
+                    action = pieces[-1]
+                    if action == "rig-info" and method == "GET":
+                        return self.respond(asset)
+                    if action == "run-qa" and method == "POST":
+                        return self.respond(run_qa(task, asset["recipe"]))
+                    if action in ("scene-config", "bake-video", "transcode-video"):
+                        if asset["category"] != "cutscene":
+                            raise ValueError("Cutscene endpoint requires a Recipe C asset")
+                        cfg_path = safe_path(task, "scene_config.json")
+                        if action == "scene-config" and method == "GET":
+                            if not cfg_path.is_file():
+                                raise FileNotFoundError("Missing scene_config.json")
+                            return self.respond(read_json(cfg_path))
+                        if action == "scene-config" and method == "PUT":
+                            cfg = self.body()
+                            validate_scene_config(cfg, task)
+                            if cfg_path.is_file():
+                                atomic_bytes(safe_path(task, "scene_config.json.bak"), cfg_path.read_bytes())
+                            write_json(cfg_path, cfg)
+                            return self.respond({"ok": True})
+                        if action == "bake-video" and method == "POST":
+                            cfg = read_json(cfg_path)
+                            validate_scene_config(cfg, task)
+                            return self.respond(bake_cutscene_video(task, cfg_path, cfg, self.body()))
+                        if action == "transcode-video" and method == "POST":
+                            cfg = read_json(cfg_path)
+                            validate_scene_config(cfg, task)
+                            length = int(self.headers.get("Content-Length", 0))
+                            if not 0 < length <= 128 * 1024 * 1024:
+                                raise ValueError("Invalid video upload length")
+                            ogv = "ogv=1" in self.path
+                            return self.respond(transcode_cutscene_video(task, cfg, self.rfile.read(length), ogv=ogv))
+                        return self.respond({"error": "Method not allowed"}, 405)
+                    if action in ("rig-project", "rebuild-rig-project", "export-godot", "bake-spritesheet"):
+                        if asset["category"] != "rig":
+                            raise ValueError("Rig project requires a Recipe B asset")
+                        path = safe_path(task, "export", "rig_project.json")
+                        spec = safe_path(task, "export", "skeleton_spec.json")
+                        if action == "rebuild-rig-project" and method == "POST":
+                            return self.respond(build_rig_project(task))
+                        if action == "rig-project" and method == "PUT":
+                            project = self.body()
+                            validate_rig_project(project)
+                            if project["asset_id"] != read_json(spec)["asset_id"]:
+                                raise ValueError("asset_id must match the skeleton spec")
+                            if path.is_file():
+                                atomic_bytes(safe_path(task, "export", "rig_project.json.bak"), path.read_bytes())
+                            write_json(path, project)
+                            return self.respond({"ok": True})
+                        if (action, method) not in (("rig-project", "GET"), ("export-godot", "POST"),
+                                                     ("bake-spritesheet", "POST")):
+                            return self.respond({"error": "Method not allowed"}, 405)
+                        project = read_json(path) if path.is_file() else build_rig_project(task)
+                        validate_rig_project(project)
+                        if action == "rig-project":
+                            return self.respond(project)
+                        runtime = safe_path(store.root, "godot_runtime")
+                        if action == "export-godot":
+                            return self.respond(export_godot(runtime, path, project))
+                        return self.respond(bake_spritesheet(runtime, task, path, project, self.body()))
+                    if asset["category"] != "portrait":
+                        raise ValueError("Mesh rig requires a portrait asset")
+                    export = safe_path(task, "export")
+                    safe_path(export, "rig.json")
+                    mesh = safe_path(export, "mesh_rig.json")
+                    if action == "mesh-rig" and method == "GET":
+                        return self.respond(read_json(mesh) if mesh.is_file() else build_mesh_rig(task))
+                    if action == "mesh-rig" and method == "PUT":
+                        rig = self.body()
+                        validate_rig(rig)
+                        if mesh.is_file():
+                            atomic_bytes(safe_path(export, "mesh_rig.json.bak"), mesh.read_bytes())
+                        write_json(mesh, rig)
+                        return self.respond({"ok": True})
+                    if action == "rebuild-mesh" and method == "POST":
+                        return self.respond(build_mesh_rig(task))
+            raise FileNotFoundError("Unknown API endpoint")
+        if method != "GET":
+            return self.respond({"error": "Method not allowed"}, 405)
+        if pieces[:1] == ["files"]:
+            if len(pieces) < 3:
+                raise FileNotFoundError("Missing task file")
+            task = safe_path(store.root / "tasks", pieces[1])
+            if not (task / "task_meta.json").is_file():
+                raise FileNotFoundError("Unknown task")
+            return self.serve_file(safe_path(task, *pieces[2:]))
+        dist = safe_path(store.root, "workbench", "web", "dist")
+        file = safe_path(dist, *pieces)
+        return self.serve_file(file if file.is_file() else safe_path(dist, "index.html"))
+
+    def handle_method(self):
+        try:
+            self.dispatch()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except PermissionError as exc:
+            self.respond({"error": str(exc)}, 403)
+        except FileNotFoundError as exc:
+            self.respond({"error": str(exc)}, 404)
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            self.respond({"error": str(exc)}, 400)
+        except OSError as exc:
+            self.respond({"error": str(exc)}, 500)
+
+    do_GET = do_PATCH = do_PUT = do_POST = handle_method
+
+
+def create_server(host="127.0.0.1", port=8790, root_dir=ROOT):
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.store = LibraryStore(root_dir)
+    server.edit_lock = RLock()
+    return server
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8790)
+    args = parser.parse_args()
+    with create_server(args.host, args.port) as server:
+        print(f"Workbench listening on http://{args.host}:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
