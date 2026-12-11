@@ -6,21 +6,21 @@ Turn a layered portrait, a cutout character, or a painted scene into an animated
 
 ## A · Animate a portrait
 
-<img src="tasks/whale/original_clean.png" alt="Full-length source portrait of the whale character" width="280">
+![Portrait workbench with the part list, bone hierarchy and motion controls](docs/images/portrait.png)
 
 The face, hair, and whale tail are separate parts. Reassemble the transparent layers over the source portrait to check their edges before binding bones and painting weights. Preview a blink and a tail swing to inspect eyelid closure and the joint at the base of the tail.
 
 ## B · Stretch a bone and keep the grip
 
-![Baked frames of the goblin stretching its forearm while holding a club](tasks/goblin_skin/qa/baked_stretch_check_contact.png)
+![Rig workbench with Elbow selected on the stretch timeline](docs/images/rig.png)
 
-Open the weighted goblin example (木棍哥布林 · 权重与拉伸), choose `stretch_check`, and select `Elbow`. In animation mode, click **骨骼拉伸** (bone stretch) and drag the tip near the wrist along the forearm. Click the button again to return to your previous tool. At peak extension, check that the grip follows the wrist, the club retains its length, and the rear foot stays planted.
+The timeline is paused at 0.60 s with Elbow stretched to 1.45×. Open the weighted goblin example (木棍哥布林 · 权重与拉伸), choose `stretch_check`, and select `Elbow`. In animation mode, click **骨骼拉伸** (bone stretch) and drag the tip near the wrist along the forearm. Click the button again to return to your previous tool. At peak extension, check that the grip follows the wrist, the club retains its length, and the rear foot stays planted.
 
 Enable **Auto-Key** to record while dragging. Select a diamond and press **Delete** to remove one key, **Ctrl+Z** to undo, and **Ctrl+S** to save. Use setup mode to paint forearm weights. The other goblin project includes `attack` and `sweep`; a pendulum offers a smaller, single-joint exercise.
 
 ## C · Move a camera through a layered scene
 
-![Castle bedroom facing a courtyard and the sea](tasks/castle/original_clean.png)
+![Scene workbench showing the depth layers, camera controls and castle preview](docs/images/scene.png)
 
 Scrub the castle scene timeline and compare the movement of the near curtains, window frame, and distant coastline. The layer depths and camera keys are in [the scene configuration](tasks/castle/scene_config.json).
 

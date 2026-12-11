@@ -10,19 +10,19 @@
 
 ### A · 鲸鱼娘可动立绘
 
-<img src="tasks/whale/original_clean.png" alt="鲸鱼娘的全身母图" width="280">
+![立绘工作台中的部件列表、骨骼层级和动作调校](docs/images/portrait.png)
 
 从这张母图拆出面部、头发和鲸尾等部件。制作时先把透明层叠回母图检查轮廓，再导入立绘工作台绑骨、刷权重。播放眨眼和鲸尾摆动时，观察眼睑闭合与尾部接缝。
 
 ### B · 木棍哥布林的骨骼拉伸
 
-![哥布林前臂拉伸动作的逐帧对照](tasks/goblin_skin/qa/baked_stretch_check_contact.png)
+![动作骨骼工作台选中 Elbow 拉伸关键帧](docs/images/rig.png)
 
-这是从 Godot 烘焙出的动作帧。沿时间顺序观察手腕与木棍的握点，再对照后脚的位置。想自己调这一段，打开「木棍哥布林 · 权重与拉伸」，选择 stretch_check。
+截图停在 0.60 秒，右侧显示 Elbow 的骨轴拉伸为 1.45 倍。拖动下方时间线，观察手腕与木棍的握点以及后脚的位置。想自己调这一段，打开「木棍哥布林 · 权重与拉伸」，选择 stretch_check。
 
 ### C · 海崖城堡的视差镜头
 
-![从城堡卧室正面望向庭院与大海](tasks/castle/original_clean.png)
+![过场工作台的景深图层、运镜参数和城堡预览](docs/images/scene.png)
 
 在场景工作台拖动时间轴，对照近处床幔、窗框和远处海岸的相对位移。打开 tasks/castle/scene_config.json 可以查看每层深度和镜头关键帧。
 
