@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import RLock
 from urllib.parse import quote
 
-from core.mesh_builder import read_json, write_json
+from core.rig_io import read_json, write_json
 
 
 CATEGORIES = {"recipe_a": "portrait", "recipe_b": "rig", "recipe_c": "cutscene"}

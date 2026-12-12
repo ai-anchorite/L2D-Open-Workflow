@@ -4,18 +4,25 @@
 
 Animate a portrait, rig a cutout character, paint weights, or move a camera through a layered scene in your browser. The Whale Girl, goblin, and seaside castle examples come with editable project files. The interface is in Chinese. The steps below include the labels you will see on screen.
 
-## Run locally
+## Quick start on Windows
 
-Install Python 3.11+, Node.js 22.12+, and a browser with WebGL2 support. Run these commands from the project root. The first dependency installation needs an internet connection.
+1. Install Python 3.11 or later with **Add Python to PATH** enabled. Use a browser with WebGL2 support.
+2. Under **Assets** on the [Releases page](https://github.com/yinxiaosuohun2-code/L2D-Open-Workflow/releases/latest), download `L2D-Open-Workflow-v1.1.1.zip`. Extract the entire archive to a writable folder. This download includes the built web interface. You can open the examples offline without Node.js or pip packages.
+3. Double-click **`Start-L2D-Workbench.cmd`** and leave its window open. The launcher opens your browser. Click **打开立绘** on the Whale Girl (鲸鱼娘) card. If port 8790 is in use, the launcher picks a free port. If the browser does not open automatically, copy the full URL printed in the window. Close the window to stop the server.
+
+Run `Start-L2D-Workbench.cmd --check` in the project folder to check Python and the web files. On macOS or Linux, run `python3 workbench/server.py --launch` in the extracted folder.
+
+## Running from source
+
+Git checkouts and GitHub's automatic **Source code** archives need a web build. Install Node.js 22.12+ with npm. The first dependency installation needs internet access. On Windows the launcher attempts this build when the web interface is missing. To build manually, run these commands from the project root.
 
 ```sh
-python -m pip install -r requirements.txt
 npm --prefix workbench/web ci
 npm --prefix workbench/web run build
-python workbench/server.py --host 127.0.0.1 --port 8790
+python workbench/server.py --launch
 ```
 
-Open the [local workbench](http://127.0.0.1:8790) and click **打开立绘** on the Whale Girl (鲸鱼娘) card. If the port is busy, change it in both the command and the browser address. On Windows you can launch `Start-L2D-Workbench.cmd` after installation and build.
+For mesh generation, image checks, offline baking and sprite sheet exports, run `python -m pip install -r requirements.txt` in the Python environment used by the workbench. See the [third-party notices](THIRD-PARTY-NOTICES.txt) for the bundled web components.
 
 ## A · Animate the Whale Girl portrait
 

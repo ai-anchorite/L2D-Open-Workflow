@@ -3,7 +3,6 @@ import argparse
 import json
 import math
 from pathlib import Path
-import tempfile
 
 import cv2
 import numpy as np
@@ -11,35 +10,17 @@ from PIL import Image
 
 if __package__:
     from .portrait_hd import validate_hd_parts
+    from .rig_io import SCHEMA, atomic_bytes, read_json, write_json
 else:
     from portrait_hd import validate_hd_parts
+    from rig_io import SCHEMA, atomic_bytes, read_json, write_json
 
 
-SCHEMA = "l2d_mesh_rig/2.0"
 MOTION = dict(mouse_follow=True, auto_breath=True, auto_blink=True, speaking=False,
               head_yaw_max=22., head_pitch_max=16., head_roll_max=14., face_3d_depth=1.,
               waist_wave_enabled=True, waist_wave_amp=.85, waist_wave_speed=1.25,
               waist_counter_ratio=1.0, bust_bounce=.45, cloth_sway=1., hair_sway=1.15,
               wind_strength=.18, wind_angle_deg=15., active_expression="calm")
-
-
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def atomic_bytes(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        tmp = Path(stream.name)
-    try:
-        tmp.write_bytes(data)
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-def write_json(path, data):
-    atomic_bytes(path, (json.dumps(data, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8"))
 
 
 def skeleton(rig, parts):

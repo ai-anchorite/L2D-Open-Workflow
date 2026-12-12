@@ -4,18 +4,25 @@
 
 在浏览器里给立绘做表情和转头，为角色绑骨、刷权重、打关键帧，或给分层场景设计视差镜头。随包的鲸鱼娘、木棍哥布林和海崖城堡卧室都能直接打开编辑。
 
-## 本地启动
+## Windows 快速启动
 
-准备 Python 3.11+、Node.js 22.12+ 和支持 WebGL2 的浏览器。在项目根目录运行以下命令。首次安装依赖需要联网。
+1. 安装 Python 3.11 或更新版本，安装时勾选 **Add Python to PATH**。准备好支持 WebGL2 的浏览器。
+2. 从 [Releases](https://github.com/yinxiaosuohun2-code/L2D-Open-Workflow/releases/latest) 的 **Assets** 下载 `L2D-Open-Workflow-v1.1.1.zip`，完整解压到可写目录。这个附件包含已构建的网页，打开示例无需安装 Node.js 或联网下载依赖。
+3. 双击 **`Start-L2D-Workbench.cmd`**，保留黑色窗口。浏览器会自动打开，点击鲸鱼娘卡片上的「打开立绘」。端口 8790 忙时会自动选用空闲端口。如果浏览器没有弹出，复制窗口里显示的完整地址打开。关闭窗口即可停止。
+
+遇到启动问题，可在项目根目录运行 `Start-L2D-Workbench.cmd --check` 检查 Python 和网页文件。使用 macOS 或 Linux 时，从解压目录运行 `python3 workbench/server.py --launch`。
+
+## 从源码启动
+
+GitHub 自动生成的 **Source code** 压缩包和 Git 仓库需要先构建网页。准备 Node.js 22.12+ 和 npm，首次安装依赖需要联网。Windows 双击启动器会在缺少网页时尝试构建。也可从项目根目录手动执行以下命令。
 
 ```sh
-python -m pip install -r requirements.txt
 npm --prefix workbench/web ci
 npm --prefix workbench/web run build
-python workbench/server.py --host 127.0.0.1 --port 8790
+python workbench/server.py --launch
 ```
 
-打开[本地工作台](http://127.0.0.1:8790)，在鲸鱼娘卡片上点「打开立绘」。端口被占用时，更换命令中的端口和浏览器地址。Windows 用户完成安装与构建后，也可双击 `Start-L2D-Workbench.cmd` 启动。
+**图像处理工具**　新建网格、图层质检、离线烘焙及导出图集前，请在所用的 Python 环境中运行 `python -m pip install -r requirements.txt`。网页所含第三方许可见[组件说明](THIRD-PARTY-NOTICES.txt)。
 
 ## A · 鲸鱼娘可动立绘
 

@@ -5,9 +5,9 @@ import ntpath
 from pathlib import Path, PureWindowsPath
 
 if __package__:
-    from .mesh_builder import read_json, write_json
+    from .rig_io import read_json, write_json
 else:
-    from mesh_builder import read_json, write_json
+    from rig_io import read_json, write_json
 
 
 SCHEMA = "l2d_rig_project/1.0"

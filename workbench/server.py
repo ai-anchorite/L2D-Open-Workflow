@@ -1,6 +1,7 @@
 """Serve the local L2D workbench API and compiled SPA."""
 import argparse
 import base64
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from threading import RLock
@@ -19,12 +21,21 @@ ROOT = Path(__file__).resolve().parents[1]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from core.bake_25d_video import ffmpeg_bin
-from core.mesh_builder import SCHEMA, atomic_bytes, build_mesh_rig, read_json, write_json
+from core.rig_io import SCHEMA, atomic_bytes, read_json, write_json
 from core.rig_project_builder import build_rig_project, finite, validate_rig_project
 from workbench.library_store import LibraryStore
 
 ORIGINS = {"http://127.0.0.1:5173", "http://localhost:5173"}
+
+
+def build_mesh_rig(task, *, write=True):
+    # Existing projects and the web editor need only the standard library.
+    try:
+        from core.mesh_builder import build_mesh_rig as build
+    except ImportError as exc:
+        raise ValueError("Mesh generation needs image processing packages. "
+                         "Run python -m pip install -r requirements.txt and restart.") from exc
+    return build(task, write=write)
 
 
 def safe_path(base, *parts):
@@ -316,7 +327,7 @@ def transcode_cutscene_video(task, cfg, webm_bytes, ogv=False):
     sheet = safe_path(qa_dir, "qa_video_keyframes.png")
     fps = cfg["fps"]
     frames = max(1, round(fps * cfg["duration"]))
-    ff = ffmpeg_bin()
+    ff = shutil.which("ffmpeg") or "ffmpeg"
     with TemporaryDirectory(dir=out_dir) as tmp:
         src = Path(tmp) / "capture.webm"
         src.write_bytes(webm_bytes)
@@ -561,20 +572,70 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_PATCH = do_PUT = do_POST = handle_method
 
 
+class WorkbenchServer(ThreadingHTTPServer):
+    # On Windows, address reuse lets two workspaces bind the same live port.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def create_server(host="127.0.0.1", port=8790, root_dir=ROOT):
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = WorkbenchServer((host, port), Handler)
     server.store = LibraryStore(root_dir)
     server.edit_lock = RLock()
     return server
+
+
+def check_frontend():
+    dist = ROOT / "workbench/web/dist"
+    index = dist / "index.html"
+    page = index.read_text(encoding="utf-8") if index.is_file() else ""
+    assets = re.findall(r'(?:src|href)="/(assets/[^"]+)"', page)
+    if not assets or any(not (dist / name).is_file() for name in assets):
+        raise FileNotFoundError("Missing web interface. Extract the complete release ZIP "
+                                "or run npm --prefix workbench/web run build.")
+
+
+def launch_server(host, port):
+    try:
+        return create_server(host, port)
+    except OSError as exc:
+        # Bind a fresh listener instead of sending the browser to another workspace.
+        if not port or exc.errno not in (errno.EADDRINUSE, errno.EACCES):
+            raise
+        print(f"Port {port} is unavailable. Selecting a free port.", flush=True)
+        return create_server(host, 0)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--launch", action="store_true", help="Open the browser and allow a free port")
+    parser.add_argument("--check", action="store_true", help="Check the installed web interface and exit")
     args = parser.parse_args()
-    with create_server(args.host, args.port) as server:
-        print(f"Workbench listening on http://{args.host}:{server.server_port}", flush=True)
+    if args.launch or args.check:
+        try:
+            check_frontend()
+        except OSError as exc:
+            parser.exit(1, f"ERROR: {exc}\n")
+    if args.check:
+        print("OK: Python and web interface are ready.")
+        sys.exit(0)
+    make_server = launch_server if args.launch else create_server
+    with make_server(args.host, args.port) as server:
+        url = f"http://{args.host}:{server.server_port}"
+        print(f"Workbench listening on {url}", flush=True)
+        if args.launch and os.getenv("L2D_NO_BROWSER") != "1":
+            import webbrowser
+            try:
+                if not webbrowser.open(url):
+                    print("Open the address above in your browser.", flush=True)
+            except (OSError, webbrowser.Error):
+                print("Open the address above in your browser.", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
