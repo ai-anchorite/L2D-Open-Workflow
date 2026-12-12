@@ -13,6 +13,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
+if __package__:
+    from .portrait_hd import attach_native, attached_native, valid_hd_size
+else:
+    from portrait_hd import attach_native, attached_native, valid_hd_size
+
 
 def align_irises_inside_sclera(task_dir: Path) -> dict:
     orig = np.asarray(Image.open(task_dir / "original_clean.png").convert("RGB"))
@@ -70,7 +75,16 @@ def align_irises_inside_sclera(task_dir: Path) -> dict:
         aligned = cv2.warpAffine(
             iris, M, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0)
         )
-        Image.fromarray(aligned, "RGBA").save(iris_p, format="PNG")
+        pair = attached_native(iris_p)
+        Image.fromarray(aligned).save(iris_p, format="PNG")
+        if pair:
+            native, box = pair
+            # OpenCV coordinates refer to pixel centers, while a crop box contains
+            # outer edges. Transform the box once and keep every original native sample.
+            moved = [float(M[i % 2, i % 2]) * (v - .5) + float(M[i % 2, 2]) + .5
+                     for i, v in enumerate(box)]
+            if valid_hd_size(native.size, (moved[2]-moved[0], moved[3]-moved[1])):
+                attach_native(iris_p, native, moved)
         results[side] = {
             "orig_center": [round(orig_cx, 1), round(orig_cy, 1)],
             "iris_center_before": [round(iris_cx, 1), round(iris_cy, 1)],

@@ -1,19 +1,29 @@
 import type { Asset, SlotGroup } from "../engine/types";
 import { defaultActor, defaultLights, type CameraKeyframe, type CutsceneActor, type CutsceneConfig, type CutsceneFx, type CutsceneLayer } from "../engine/cutsceneTypes";
 import { evaluateCamera, upsertCameraKeyframe } from "../engine/cutsceneEngine";
-import { useState } from "react";
+import { durationOf, performances, type PerformanceId } from "../engine/performances";
+import { useId, useState } from "react";
 
 type Props = { cfg: CutsceneConfig; edit: (patch: Partial<CutsceneConfig>) => void; index: number };
 function Range({ label, value, min, max, step = 1, onChange }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void }) {
-  return <label className="cs-range"><span>{label}</span><output>{Number(value.toFixed(2))}</output>
-    <input type="range" min={min} max={max} step={step} value={value} onChange={e => onChange(e.target.valueAsNumber)} /></label>;
+  const id = useId();
+  return <label className="cs-range" htmlFor={id}><span>{label}</span><output>{Number(value.toFixed(2))}</output>
+    <input id={id} aria-label={label} type="range" min={min} max={max} step={step} value={value}
+      onChange={e => onChange(e.target.valueAsNumber)} /></label>;
 }
 function Toggle({ label, on, change, disabled }: { label: string; on: boolean; change: (v: boolean) => void; disabled?: boolean }) {
   return <label className="cs-toggle"><input type="checkbox" checked={on} disabled={disabled} onChange={e => change(e.target.checked)} />{label}</label>;
 }
-export function LayerActorPanel({ cfg, edit, index, select, portraits, groups, defaults }: Props & { select: (i: number) => void; portraits: Asset[]; groups: SlotGroup[]; defaults: Record<string, string> }) {
+export function LayerActorPanel({ cfg, edit, index, select, portraits, groups, defaults, sequence }: Props & {
+  select: (i: number) => void; portraits: Asset[]; groups: SlotGroup[]; defaults: Record<string, string>;
+  sequence: PerformanceId[] | null;
+}) {
   const actor = cfg.actor ?? { ...defaultActor, asset_id: portraits[0]?.id ?? "" };
   const change = (p: Partial<CutsceneActor>) => edit({ actor: { ...actor, ...p } });
+  const length = actor.performance === "sequence"
+    ? sequence?.reduce((sum, id) => sum + durationOf(id), 0) ?? 0
+    : performances.find(action => action.id === actor.performance)?.duration ?? 0;
+  const end = Math.round(((actor.performance_start ?? 0) + length) * 100) / 100;
   return <aside className="cs-side"><h2>景深图层</h2>
     {cfg.layers.map((layer, i) => ({ layer, i })).sort((a, b) => b.layer.z - a.layer.z).map(({ layer, i }) => <div className="cs-layer" key={i}>
       <button aria-label={(layer.visible === false ? "显示" : "隐藏") + layer.file} aria-pressed={layer.visible !== false}
@@ -28,6 +38,26 @@ export function LayerActorPanel({ cfg, edit, index, select, portraits, groups, d
         onClick={() => change({ slots: { ...actor.slots, [g.id]: o.id } })}>{o.label}</button>)}</fieldset>)}
       <label>表情 <select value={actor.expression} onChange={e => change({ expression: e.target.value as CutsceneActor["expression"] })}>
         {Object.entries({ calm: "平静", happy: "开心", surprised: "惊讶", serious: "严肃" }).map(([k, v]) => <option value={k} key={k}>{v}</option>)}</select></label>
+      <label>角色动作 <select value={actor.performance ?? "idle"}
+        onChange={e => change({ performance: e.target.value as CutsceneActor["performance"] })}>
+        <option value="idle">原有待机</option>
+        <option value="sequence">已存编排</option>
+        {performances.map(action => <option key={action.id} value={action.id}>{action.label}</option>)}
+      </select></label>
+      {actor.performance === "sequence" && sequence && <small role="status">
+        {sequence.length ? sequence.map(id => performances.find(p => p.id === id)?.label).join(" → ")
+          : "该角色暂无编排。请在「对白立绘」中编排动作并保存调校。"}
+      </small>}
+      {actor.performance && actor.performance !== "idle" && <>
+        <Range label="动作开始（秒）" min={0} max={cfg.duration} step={.01}
+          value={actor.performance_start ?? 0} onChange={performance_start => change({ performance_start })}/>
+        {length > 0 && end > cfg.duration && <>
+          <small role="status">场景结束时，动作还剩 {(end - cfg.duration).toFixed(2)} 秒。</small>
+          <button onClick={() => edit({duration: end})}>延长场景至 {end.toFixed(2)} 秒</button>
+        </>}
+        <Toggle label="循环动作" on={actor.performance_loop ?? false}
+          change={performance_loop => change({ performance_loop })}/>
+      </>}
       <Toggle label="说话口型" on={actor.speaking} change={speaking => change({ speaking })} />
       {([["z", "深度 Z", 200, 5000, 10], ["scale", "缩放", .1, 2, .01], ["waist_wave_amp", "S 波幅度", 0, 2, .01],
       ["rim_light", "恒星轮廓光", 0, 1.5, .01], ["console_glow", "冷光反射", 0, 1.5, .01]] as const).map(([key, label, min, max, step]) =>

@@ -37,7 +37,7 @@ function Editor({ initial, asset, active, notify }: StudioProps & { initial: Rig
   const [clipName, chooseClip] = useState(Object.keys(initial.clips)[0]);
   const [boneId, chooseBone] = useState(initial.bones.find(b => b.id === "Body")?.id ?? initial.bones[0].id);
   const bone = project.bones.find(b => b.id === boneId) ?? project.bones[0];
-  // A WP1 file may contain no clips. The outline and setup tools still work in this state.
+  // A rig file may contain no clips. The outline and setup tools still work in this state.
   const emptyClip: RigClip = { name: "", tracks: {}, duration: 1, fps: 24, loop: false };
   const clip = project.clips[clipName] ?? Object.values(project.clips)[0] ?? emptyClip;
   const [mode, setMode] = useState<RigEditorProps["mode"]>("animate");
@@ -319,6 +319,7 @@ function Editor({ initial, asset, active, notify }: StudioProps & { initial: Rig
     return () => window.removeEventListener("keydown", shortcut);
   });
   const props: RigEditorProps = {
+    busy: !!busy,
     project, clip, bone, mode, tool, time: t, pose, ease, autoKey, playing, speed, selectedKey,
     selectBone(id) { chooseBone(id); markKey(null); }, selectKey, setClip, createClip, renameClip, setTool, scrub,
     setEase, setAutoKey, toggleStretch, togglePlay, setSpeed, insertKey, removeKey, changePose, edit, checkpoint

@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { api } from "../api/client";
-import { PhysicsRuntime, type PhysicsInput } from "../engine/physics";
-import { activeOption, resolveActiveParts, dragBoneHandle, paintWeightStroke } from "../engine/skinning";
+import type { PhysicsInput } from "../engine/physics";
+import { PortraitPlayback } from "../engine/portraitPlayback";
+import { performances, type PerformanceId } from "../engine/performances";
+import { faceControls, expressionOffsets, setFaceControls } from "../engine/faceSettings";
+import { PerformanceBar } from "./PerformanceBar";
+import { PortraitRecorder } from "./PortraitRecorder";
+import { DeformationPanel } from "./DeformationPanel";
+import type { Inspection } from "../engine/deformationAudit";
+import { activeOption, activeOverrides, resolveActiveParts, dragBoneHandle, paintWeightStroke } from "../engine/skinning";
+import { FaceWorkshop } from "./FaceWorkshop";
+import { MeshWorkshop } from "./MeshWorkshop";
+import { WeightLockButton } from "./WeightLockButton";
 import type { Asset, FramingName, MeshRig, Pose, Vec2 } from "../engine/types";
 import { computeFramingCamera, PortraitRenderer, type OverlayOptions } from "../engine/webglRenderer";
 import { OutlineSidebar } from "./OutlineSidebar";
-import { TuningPanel, expressionOffsets, type Brush } from "./TuningPanel";
+import { TuningPanel, type Brush } from "./TuningPanel";
 
 import { PartsGalleryModal } from "./PartsGalleryModal";
 
@@ -22,7 +32,7 @@ type Props = {asset:Asset;active:boolean;notify:(msg:string)=>void};
 
 export function PortraitStudio({asset,active,notify}:Props) {
   const rigRef = useRef<MeshRig | null>(null), renderer = useRef<PortraitRenderer | null>(null);
-  const physics = useRef<PhysicsRuntime | null>(null), pose = useRef<Pose | undefined>(undefined);
+  const playback = useRef<PortraitPlayback | null>(null), pose = useRef<Pose | undefined>(undefined);
   const stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), overlayCanvas = useRef<HTMLCanvasElement>(null);
   const [rev,setRev] = useState(0), [error,setError] = useState(""), [attempt,retry] = useState(0);
   const [partId,setPart] = useState(""), [boneId,setBone] = useState("");
@@ -32,6 +42,11 @@ export function PortraitStudio({asset,active,notify}:Props) {
   const [charOffset,setCharOffset] = useState<Vec2>([0,0]);
   const displaced = charOffset[0] !== 0 || charOffset[1] !== 0;
   const [gallery,setGallery] = useState(false);
+  const [faceOpen,openFace]=useState(false);
+  const [meshOpen,openMesh] = useState(false);
+  const [autoFrame,setAutoFrame] = useState(true);
+  const [audit,setAudit] = useState(false);
+  const [inspection,setInspection] = useState<Inspection>();
   const manual = useRef(clean);
   const [backdrop,setBackdrop] = useState("dark"), [demo,setDemo] = useState(false), [auto,setAuto] = useState(false), [freezeEdit,setFreezeEdit] = useState(true);
   const [brush,setBrush] = useState<Brush>({mode:"add",radius:65,strength:.25});
@@ -42,10 +57,20 @@ export function PortraitStudio({asset,active,notify}:Props) {
   const pointer = useRef<PhysicsInput>({pointerX:0,pointerY:0});
   const request = useRef(false), rebuilding = useRef(false);
   const live = useRef({active,demo,mode,freezeEdit,options:{} as OverlayOptions});
-  live.current = {active,demo,mode,freezeEdit,options:{...flags,selectedPartId:partId,selectedBoneId:boneId}};
+  live.current = {active,demo,mode,freezeEdit,options:{...flags,inspection,autoFrame,selectedPartId:partId,selectedBoneId:boneId}};
   const rig = rigRef.current, h = history.current;
   const dirty = h.version !== h.saved;
   const refresh = () => setRev(v=>v+1);
+  function playSequence(ids: PerformanceId[]) {
+    if (!playback.current) return;
+    setInspection(undefined);
+    if (ids.length) {
+      tool("preview");
+      setDemo(false);
+    }
+    playback.current.play(ids);
+    refresh();
+  }
   function selectBone(id:string, currentPart=partId) {
     setBone(id);
     const parts = rigRef.current ? resolveActiveParts(rigRef.current) : [];
@@ -54,6 +79,9 @@ export function PortraitStudio({asset,active,notify}:Props) {
   }
   function tool(next:Mode) {
     if(next===mode) return;
+    setAudit(false);
+    setInspection(undefined);
+    if (next !== "preview") playback.current?.play([]);
     end();
     if(mode==="preview") manual.current=flags;
     setFlags({...manual.current,...(next==="bones"?{bones:true}:next==="weights"?{bones:true,wireframe:true,heatmap:true}:{})});
@@ -62,11 +90,17 @@ export function PortraitStudio({asset,active,notify}:Props) {
   }
   function install(next:MeshRig, preserve:boolean) {
     const view=renderer.current!;
+    setInspection(undefined);
     end();
     if (!preserve) place([0,0]);
     const camera={...view.camera};
     rigRef.current=next;
-    physics.current=new PhysicsRuntime(next);
+    const player = new PortraitPlayback(next);
+    if (preserve && playback.current) {
+      player.speed = playback.current.speed;
+      player.loop = playback.current.loop;
+    }
+    playback.current=player;
     pose.current=undefined;
     const loading=view.loadRig(next,asset.task_dir);
     if(preserve) view.camera=camera;
@@ -101,11 +135,11 @@ export function PortraitStudio({asset,active,notify}:Props) {
       if(closed) return;
       observer=new ResizeObserver(()=>view?.resize(box.clientWidth,box.clientHeight));
       observer.observe(box);
-      let last=0,sample=0,count=0;
+      let last=0,sample=0,count=0,lastProgress=0;
       const demoInput:PhysicsInput={};
       function tick(now:number) {
         if(closed) return;
-        if(live.current.active && rigRef.current && physics.current) {
+        if(live.current.active && rigRef.current && playback.current) {
           const current=rigRef.current, p=current.motion_params;
           const isEditing = live.current.mode !== "preview";
           const held = drag.current;
@@ -113,7 +147,9 @@ export function PortraitStudio({asset,active,notify}:Props) {
           const cursor = grab && view!.screenToCanvas(...grab.screen);
           const options=live.current.options;
           options.grabGuide = grab && cursor ? {from:grab.anchor, to:cursor} : undefined;
-          if (isEditing && live.current.freezeEdit) {
+          if (options.inspection) {
+            pose.current = options.inspection.sample.pose;
+          } else if (isEditing && live.current.freezeEdit) {
             pose.current = undefined;
           } else {
             let input=pointer.current;
@@ -128,9 +164,16 @@ export function PortraitStudio({asset,active,notify}:Props) {
             if (grab && cursor) input = {pointerX:0, pointerY:0,
               grab:{boneId:grab.boneId, dx:cursor[0]-grab.start[0], dy:cursor[1]-grab.start[1]}};
             input.overrides=expressionOffsets(current);
+            input.faceControls=faceControls(current);
             const waist=p.waist_wave_enabled;
             if(live.current.demo) p.waist_wave_enabled=true;
-            pose.current=physics.current.update(last ? (now-last)/1000 : 1/60,input);
+            const player = playback.current;
+            const wasPlaying = player.current && !player.paused;
+            pose.current=player.update(last ? (now-last)/1000 : 1/60,input);
+            if (wasPlaying && (!player.current || now-lastProgress > 48)) {
+              lastProgress=now;
+              refresh();
+            }
             p.waist_wave_enabled=waist;
           }
           options.brush=live.current.mode==="weights"?ring.current:undefined;
@@ -146,7 +189,7 @@ export function PortraitStudio({asset,active,notify}:Props) {
     }
     start().catch(e=>{if(!closed) setError(String(e));});
     return ()=>{closed=true;cancelAnimationFrame(frame);observer?.disconnect();box.removeEventListener("wheel",zoom);
-      view?.dispose();renderer.current=null;physics.current=null;rigRef.current=null;};
+      view?.dispose();renderer.current=null;playback.current=null;rigRef.current=null;};
   },[asset.id,asset.task_dir,attempt,notify]);
   function checkpoint() {
     h.past.push({rig:structuredClone(rigRef.current!),version:h.version});
@@ -155,9 +198,10 @@ export function PortraitStudio({asset,active,notify}:Props) {
   }
   function edit(fn:()=>void) {
     if(!rigRef.current || rebuilding.current) return;
+    setInspection(undefined);
     if(gesture.current!=="edited") checkpoint();
     if(gesture.current==="start") gesture.current="edited";
-    fn(); h.version=++h.serial; refresh();
+    fn(); playback.current?.refreshPose(); h.version=++h.serial; refresh();
   }
   function travel(redo:boolean) {
     if(!rig || rebuilding.current) return;
@@ -174,22 +218,34 @@ export function PortraitStudio({asset,active,notify}:Props) {
     const version=h.version;
     try {
       if(rebuild) {
-        const next=await api.rebuildMesh(asset.id);
+        const next=await api.previewMesh(asset.id);
+        const missing=rig.bones.filter(b=>!next.bones.some(n=>n.id===b.id));
+        const detail=missing.length ? "缺少 "+missing.length+" 根现有骨骼，包括 "+missing.slice(0,5).map(b=>b.id).join("、")+"。\n" : "";
+        if (!window.confirm("默认网格共 "+next.bones.length+" 根骨骼。"+detail+
+            "将替换编辑器中的骨骼、权重和调校。可以撤销，只有保存调校才会写入文件。\n载入此预览吗？")) return;
         checkpoint(); h.version=++h.serial;
         await install(next,true);
-        h.saved=h.version;
       } else {
         await api.putMeshRig(asset.id,rig);
         h.saved=version;
       }
-      notify(rebuild?"默认网格已重建，可撤销":"立绘调校已保存");
+      notify(rebuild?"已载入默认网格预览，可撤销，尚未保存":"立绘调校已保存");
     } catch(e) {notify("操作失败 · "+String(e));}
     finally {request.current=false; rebuilding.current=false;setBusy(false);refresh();}
   }
   useEffect(()=>{
     if(!active) return;
     function shortcut(e:KeyboardEvent) {
-      if(!(e.ctrlKey || e.metaKey)) return;
+      if(e.isComposing || e.altKey || gallery || meshOpen || faceOpen) return;
+      if(!(e.ctrlKey || e.metaKey)) {
+        if (e.repeat || e.shiftKey || mode !== "preview" || e.defaultPrevented ||
+          e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,textarea,select,dialog"))) return;
+        if (/^[1-8]$/.test(e.key)) playSequence([performances[Number(e.key)-1].id]);
+        else if (e.key === "Escape" && (inspection || playback.current?.current)) playSequence([]);
+        else return;
+        e.preventDefault();
+        return;
+      }
       const k=e.key.toLowerCase();
       if(k==="s") {e.preventDefault();void persist();return;}
       if(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -224,15 +280,25 @@ export function PortraitStudio({asset,active,notify}:Props) {
     const mesh = parts.find(p => p.id === id)?.mesh;
     if (mesh && !mesh.bone_ids.includes(boneId)) setBone(mesh.bone_ids[0]);
   }
+  function inspect(value?:Inspection) {
+    if (value) {
+      playSequence([]);
+      setDemo(false);
+      selectPart(value.sample.partId);
+    }
+    setInspection(value);
+  }
+  const weightLocked=part?.mesh.locked_bones?.includes(boneId);
   function paint(x0:number,y0:number,x1:number,y1:number,altSub=false) {
-    if(rig && part && part.visible && !part.locked && part.mesh.deform_mode==="lbs" && bone)
+    if(rig && part && part.visible && !part.locked && !weightLocked && part.mesh.deform_mode==="lbs" && bone)
       edit(()=>paintWeightStroke(part,bone.id,x0,y0,x1,y1,brush.radius,brush.strength,altSub?"sub":brush.mode,renderer.current!.getDeformedVertices(part.id),rig.bones));
   }
   function down(e:PointerEvent<HTMLDivElement>) {
     const view=renderer.current; if(!view || !rig || !e.isPrimary) return;
     const [x,y]=point(e), [cx,cy]=view.screenToCanvas(x,y);
-    if(e.button===1 || e.button===2) drag.current={type:"pan",x,y};
+    if(e.button===1 || e.button===2 || (inspection && e.button===0)) drag.current={type:"pan",x,y};
     else if(e.button===0 && mode==="preview") {
+      if (playback.current?.current) playSequence([]);
       if (leftTool==="place" || e.shiftKey) drag.current={type:"place",x,y};
       else {
         const hit=view.pickGrabTarget(x,y);
@@ -245,7 +311,7 @@ export function PortraitStudio({asset,active,notify}:Props) {
     else if(e.button===0 && mode==="bones") {
       const hit=view.pickBoneHandle(x,y,10,boneId); if(!hit) return;
       selectBone(hit.boneId); drag.current={type:"bone",...hit};
-    } else if(e.button===0 && mode==="weights") drag.current={type:"paint",cx,cy};
+    } else if(e.button===0 && mode==="weights" && !weightLocked) drag.current={type:"paint",cx,cy};
     else return;
     gesture.current="start";
     e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
@@ -284,16 +350,34 @@ export function PortraitStudio({asset,active,notify}:Props) {
   },[active]);
   return <main className="studio" data-revision={rev}><div className="studio-title"><div><small>立绘工作室 / A</small><h1>{asset.title}</h1></div>
     <span className={dirty?"dirty":"muted"}>{dirty?"● 未保存":"已同步"}</span>
+    <button disabled={busy || !rig?.parts.some(p=>p.mesh.deform_mode==="face_cage")} onClick={()=>openFace(true)}>面部变形</button>
+    <button disabled={!rig || busy} onClick={()=>openMesh(true)}>网格与权重</button>
+    <button disabled={!rig || busy} aria-pressed={audit} onClick={()=>{
+      tool("preview"); setInspection(undefined); setAudit(!audit);
+    }}>变形检查</button>
     <button disabled={!h.past.length || busy} onClick={()=>travel(false)}>撤销</button><button disabled={!h.future.length || busy} onClick={()=>travel(true)}>重做</button>
     <button disabled={busy || !rig} className="primary" onClick={()=>persist()}>保存调校</button></div>
     <div className="columns">{rig ? <OutlineSidebar rig={rig} partId={partId} boneId={boneId} selectPart={selectPart} selectBone={selectBone} edit={edit}/> : <aside/>}
     <section className="center"><div className="stage-tools"><div className="tools modes">{(Object.keys(modes) as Mode[]).map(k=><button key={k} aria-pressed={mode===k} onClick={()=>tool(k)}>{modes[k]}</button>)}</div>
-      <button disabled={!rig} onClick={()=>setGallery(true)}>拆件图鉴 ({parts.length})</button>
+      <div className="tools">
+        {mode==="weights" && <WeightLockButton mesh={part?.mesh} boneId={boneId}
+          disabled={busy || !part?.visible || part.locked} change={mutate=>edit(()=>mutate(part!.mesh))}/>}
+        <button disabled={!rig} onClick={()=>setGallery(true)}>拆件图鉴 ({parts.length})</button>
+        {rig && mode === "preview" && <PortraitRecorder canvas={canvas} active={active} notify={notify}/>}
+      </div>
       <div className="tools">{(Object.keys(frames) as (keyof typeof frames)[]).map(k=><button key={k} onClick={()=>framing(k)}>{frames[k]}</button>)}</div></div>
       <div className={'stage '+backdrop+(grabbed?' grabbing':'')} ref={stage} onPointerDown={down} onPointerMove={move} onLostPointerCapture={end} onPointerUp={end} onPointerCancel={end}
         onPointerLeave={()=>{ring.current=undefined;pointer.current.pointerX=0;pointer.current.pointerY=0;}} onContextMenu={e=>e.preventDefault()}>
         <canvas ref={canvas} aria-label="立绘舞台"/><canvas ref={overlayCanvas} aria-hidden="true"/>
         {(!rig || error) && <div className="stage-message">{error || "正在载入立绘…"}{error && <button onClick={()=>{setError("");retry(v=>v+1);}}>重试</button>}</div>}</div>
+      {mode === "preview" && playback.current && <PerformanceBar current={playback.current.current}
+        progress={playback.current.progress} speed={playback.current.speed} loop={playback.current.loop}
+        autoFrame={autoFrame} onFrame={setAutoFrame}
+        paused={playback.current.paused} onPlay={id=>playSequence([id])} onStop={()=>playSequence([])}
+        onPause={()=>{const player=playback.current!; player.paused=!player.paused; refresh();}}
+        onSeek={seconds=>{playback.current!.seek(seconds); refresh();}}
+        onLoop={loop=>{playback.current!.loop=loop; refresh();}}
+        onSpeed={speed=>{playback.current!.speed=speed; refresh();}}/>}
       <div className="tools overlay-tools">{(Object.keys(layers) as (keyof Flags)[]).map(k=><button key={k} aria-pressed={flags[k]} onClick={()=>setFlags({...flags,[k]:!flags[k]})}>{layers[k]}</button>)}
         {mode !== "preview" && <button aria-pressed={freezeEdit} onClick={()=>setFreezeEdit(v=>!v)}>{freezeEdit?"编辑冻结: 开":"编辑冻结: 关"}</button>}
         <select aria-label="舞台背景" value={backdrop} onChange={e=>setBackdrop(e.target.value)}><option value="dark">深灰</option><option value="checker">透明棋盘</option><option value="bridge">舰桥蓝</option></select>
@@ -303,10 +387,42 @@ export function PortraitStudio({asset,active,notify}:Props) {
           <button disabled={!displaced} onClick={()=>place([0,0])}>站位归位</button>
         </div>}</div>
       <footer><span>{fps} FPS</span><span>{parts.reduce((sum,p)=>sum+(p.visible?p.mesh.vertices.length/2:0),0)} 顶点</span>
-        {grabbed ? <span>抓扯: {grabbed}</span> : displaced && <span>站位偏移: {charOffset.map(n=>Math.round(n)>0?"+"+Math.round(n):Math.round(n)).join(", ")} px</span>}
+        {inspection ? <span>{inspection.corrected?"修正后":"原始"} · {inspection.sample.partId} · {inspection.sample.seconds.toFixed(2)} 秒</span>
+          : grabbed ? <span>抓扯: {grabbed}</span> : displaced && <span>站位偏移: {charOffset.map(n=>Math.round(n)>0?"+"+Math.round(n):Math.round(n)).join(", ")} px</span>}
         <small>滚轮缩放 · 右键 / 中键平移</small></footer>
-    </section>{rig ? <TuningPanel selectSlot={selectSlot} rig={rig} part={rig.parts.find(p=>p.id===partId)} bone={bone} edit={edit} brush={brush} setBrush={setBrush} demo={demo} setDemo={setDemo}
+    </section>{rig && audit ? <DeformationPanel key={h.version} rig={rig} inspection={inspection} inspect={inspect}
+      checkGaps={value=>{if(renderer.current) inspect({...value,gaps:renderer.current.findGaps(value)});}}
+      close={()=>{inspect();setAudit(false);}} enable={enabled=>edit(()=>{rig.character_overrides.prevent_folds=enabled;})}/>
+      : rig ? <TuningPanel selectSlot={selectSlot} rig={rig} part={rig.parts.find(p=>p.id===partId)} bone={bone} edit={edit} brush={brush} setBrush={setBrush} demo={demo} playSequence={playSequence} setDemo={enabled=>{if(enabled) playSequence([]); setDemo(enabled);}}
       auto={auto} setAuto={setAuto} busy={busy} rebuild={()=>persist(true)} begin={()=>{gesture.current="start";}} end={()=>{gesture.current="idle";}}/> : <aside/>}</div>
+    {faceOpen && rig && <FaceWorkshop taskDir={asset.task_dir} rig={rig} close={()=>openFace(false)}
+      apply={(settings,yaw,pitch,detail,underlay,controls,head)=>{
+        edit(()=>{
+          rig.character_overrides.face_deformers=settings;
+          if(head!==undefined)rig.character_overrides.head_turn=head;
+          if(detail!==undefined)rig.character_overrides.hd_textures=detail;
+          if(underlay!==undefined)rig.character_overrides.occlusion_underlays=underlay;
+          rig.motion_params.head_yaw_max=yaw;
+          rig.motion_params.head_pitch_max=pitch;
+          if(controls)setFaceControls(rig,controls);
+        });
+        openFace(false);setAudit(false);tool("preview");
+        notify("面部变形已应用，可撤销。保存调校后写入。");
+      }}/>}
+    {meshOpen && rig && <MeshWorkshop project={rig} taskDir={asset.task_dir} guides={rig.bones} initialPart={partId} initialBone={boneId}
+      targets={parts.filter(p=>p.visible && !p.locked && p.mesh.deform_mode==="lbs").map(p=>({
+        id:p.id,file:p.file,bounds:p.bounds,mesh:p.mesh,primary:p.mesh.bone_ids[0],suggested:p.mesh.bone_ids
+      }))} close={()=>openMesh(false)} apply={(id,mesh,binding)=>{
+        const base=rig.parts.find(p=>p.id===id)!;
+        const owner=activeOverrides(rig).map(slot=>slot[id]).reverse()
+          .find(ov=>ov?.mesh || ov?.file || ov?.bounds) ?? base;
+        edit(()=>{owner.mesh=mesh;});
+        openMesh(false);
+        // Rebuild the GPU vertex/index buffers for the new topology, including slot variants.
+        void install(rig,true).catch(e=>notify(String(e)));
+        setPart(id);setBone(binding);
+        notify(id+" 已更新，可撤销。保存调校后写入。");
+      }}/>}
     {gallery && rig && <PartsGalleryModal rig={rig} taskDir={asset.task_dir} selectSlot={selectSlot}
       selectPart={selectPart} close={()=>setGallery(false)}/>}</main>;
 }

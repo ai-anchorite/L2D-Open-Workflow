@@ -14,15 +14,28 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from core.mesh_builder import build_mesh_rig, read_json, write_json
+from core.portrait_hd import native_crop, native_path, validate_hd_parts
 from core.portrait_tools import cmd_crop_head, cmd_pack_rig, largest_component_bbox, parse_color_mask
 from core.qa_verify import compute_rest_fidelity, inspect_single_image
 from workbench.server import godot_console, validate_rig
 
+CORE_GUIDES = ("clay", "part_seg")
 GUIDES = {
+    "clay": (
+        "Matte white 3D clay sculpture / untextured maquette render of this exact character with clean ambient occlusion "
+        "and crisp sculptural volume separation between front hair, side hair, face, neck, collar, sleeves, torso, skirt, "
+        "and accessories. Strictly preserve 100% of the silhouette, pose, proportions, and pixel coordinates on a solid "
+        "pure black (#000000) background."
+    ),
+    "part_seg": (
+        "Flat solid-color semantic part segmentation map with zero gradients, zero lighting, zero outlines, and crisp "
+        "color boundaries on a solid pure black (#000000) background. Use exact flat hex colors: face and ears #FFCC99, "
+        "front bangs/side hair #00EEFF, headwear #FFEE00, earrings/jewelry #FF2222, back hair #0033CC, neck #FF44AA, "
+        "outer sleeves #00DD44, bare arms/hands #FF7700, upper torso/bodice #DD00EE, belt/waistband #DDDDDD, "
+        "lower skirt/apron #7722FF. Strictly preserve 100% of the silhouette and pixel coordinates."
+    ),
     "depth": "Camera-relative grayscale depth; near bright, far dark, background black.",
     "normals": "Camera-space RGB normals: right +X red, up +Y green, facing camera (128,128,255); background black.",
-    "clay": "Matte white clay with ambient occlusion. Keep original volumes and overlaps; black background.",
-    "part_seg": "Solid semantic colors: face/ears FFCC99, front hair 00EEFF, headwear FFEE00, jewelry FF2222, back hair 0033CC, neck FF44AA, outer sleeve 00DD44, arms FF7700, bodice DD00EE, belt DDDDDD, skirt 7722FF. Black background.",
     "metalness": "Grayscale specular/material guide: matte black, satin gray, metal bright. Black background.",
     "bust_landmarks": "Black field; where applicable mark left/right chest domes (viewer left red, right cyan), clavicle line green. Otherwise solid black.",
 }
@@ -42,18 +55,25 @@ def inputs(task):
     return im
 
 
+def _guide_jobs(im, names):
+    jobs = {}
+    for name in names:
+        jobs[name] = dict(
+            reference="original_clean.png",
+            output=f"stage0/{name}.png",
+            prompt=f"Preserve framing, exact pixel coordinates, pose and silhouette ({im.width}x{im.height}). {GUIDES[name]}",
+        )
+    return jobs
+
+
 def prepare_guides(task):
     im = inputs(task)
-    jobs = {}
-    for name, instruction in GUIDES.items():
-        jobs[name] = dict(reference="original_clean.png", output=f"stage0/{name}.png",
-                          prompt=f"Preserve framing, pixel coordinates, pose and silhouette, {im.width}x{im.height}. {instruction}")
-    write_json(task / "stage0/jobs.json", jobs)
+    write_json(task / "stage0/jobs.json", _guide_jobs(im, GUIDES.keys()))
 
 
 def prepare(task):
-    inputs(task)
-    # A new, shareable project can start without any game character blueprint.
+    im = inputs(task)
+    write_json(task / "stage0/stage0_jobs.json", _guide_jobs(im, CORE_GUIDES))
     template = task / "stage0/blueprint.example.json"
     parts = []
     for pid in ["back_hair","body_torso","arm_R","arm_L","face_base","eye_R_sclera","eye_L_sclera",
@@ -81,22 +101,59 @@ def prepare(task):
     write_json(template,dict(character_id=task.name,parts=parts))
 
 
+def _load_guide_rgb(path, expected_size, name):
+    check(path.is_file(), f"Missing {path}; see stage0/stage0_jobs.json or stage0/jobs.json")
+    guide = Image.open(path)
+    check(guide.size == expected_size, f"{name}: canvas differs from master")
+    # A transparent black exterior and an opaque black exterior are equivalent.
+    rgba = np.asarray(guide.convert("RGBA"))
+    return (rgba[:, :, :3].astype(np.uint16) * rgba[:, :, 3:4] // 255).astype(np.uint8)
+
+
+def stage0(task):
+    """Validate the Stage 0 core guides (clay + part_seg), run semantic head/face crop, emit overview QA sheet."""
+    im = inputs(task)
+    fg = np.asarray(im)[:, :, 3] > 32
+    maps = {}
+    for name in CORE_GUIDES:
+        rgb = _load_guide_rgb(task / f"stage0/{name}.png", im.size, name)
+        maps[name] = rgb
+        mask = rgb.max(axis=2) > 12
+        iou = np.count_nonzero(mask & fg) / max(1, np.count_nonzero(mask | fg))
+        check(iou >= .85, f"{name}: silhouette IoU {iou:.3f} < 0.85; register to original_clean.png")
+    face_mask = parse_color_mask(maps["part_seg"], (255, 204, 153), tol=42)
+    check(largest_component_bbox(face_mask, y_max=int(im.height * .36)) is not None,
+          "part_seg: #FFCC99 face absent from top search band; verify color table and framing")
+    crop_meta = cmd_crop_head(task)
+    (task / "qa").mkdir(exist_ok=True)
+    # Build visual overview sheet (Master with head/face boxes + Clay + PartSeg)
+    master_vis = im.convert("RGB")
+    draw_m = ImageDraw.Draw(master_vis)
+    draw_m.rectangle(crop_meta["head_box"], outline="#00EEFF", width=max(2, im.width // 300))
+    draw_m.rectangle(crop_meta["face_box"], outline="#FFCC00", width=max(2, im.width // 300))
+    panels = [("master+crops", master_vis), ("clay", Image.fromarray(maps["clay"])), ("part_seg", Image.fromarray(maps["part_seg"]))]
+    grid = Image.new("RGB", (960, 340), "#202530")
+    draw = ImageDraw.Draw(grid)
+    for i, (label, panel) in enumerate(panels):
+        tile = panel.copy()
+        tile.thumbnail((310, 300))
+        x = i * 320
+        grid.paste(tile, (x + (320 - tile.width) // 2, 8))
+        draw.text((x + 10, 314), label, fill="white")
+    grid.save(task / "qa/stage0_overview.png")
+    return maps
+
+
 def structure(task):
     im = inputs(task)
     fg = np.asarray(im)[:, :, 3] > 32
     maps = {}
     for name in GUIDES:
-        path = task / f"stage0/{name}.png"
-        check(path.is_file(), f"Missing {path}; see stage0/jobs.json")
-        guide = Image.open(path)
-        check(guide.size == im.size, f"{name}: canvas differs from master")
-        # A transparent black exterior and an opaque black exterior are equivalent.
-        rgba = np.asarray(guide.convert("RGBA"))
-        rgb = (rgba[:, :, :3].astype(np.uint16) * rgba[:, :, 3:4] // 255).astype(np.uint8)
+        rgb = _load_guide_rgb(task / f"stage0/{name}.png", im.size, name)
         maps[name] = rgb
         if name in ("depth", "normals", "clay", "part_seg"):
             mask = rgb.max(axis=2) > 12
-            iou = np.count_nonzero(mask & fg) / np.count_nonzero(mask | fg)
+            iou = np.count_nonzero(mask & fg) / max(1, np.count_nonzero(mask | fg))
             check(iou >= .85, f"{name}: silhouette IoU {iou:.3f} < 0.85; register to the master")
         if name in ("depth", "metalness"):
             check(np.percentile(np.ptp(rgb[fg], axis=1), 95) <= 8, f"{name}: expected grayscale")
@@ -130,12 +187,27 @@ def structure(task):
     return maps
 
 
+def _side_hint(part_id):
+    tokens = part_id.split("_")
+    if "R" in tokens:
+        return "Side convention: _R means character's right side (viewer's LEFT). "
+    if "L" in tokens:
+        return "Side convention: _L means character's left side (viewer's RIGHT). "
+    return ""
+
+
 def plan_splits(task, bp):
     crop = read_json(task / "raw_crops/crop_meta.json")
     jobs = []
     used = set()
     by_id = {p["id"]:p for p in bp["parts"]}
     check(len(by_id) == len(bp["parts"]), "Repeated part ID")
+    has_clay = (task / "stage0/clay.png").is_file()
+    has_seg = (task / "stage0/part_seg.png").is_file()
+    background = bp.get("split_background", "transparent")
+    check(background in ("transparent", "white"), "split_background must be transparent or white")
+    target = ("a solid pure white (#FFFFFF) background" if background == "white"
+              else "a transparent RGBA layer")
     for p in bp["parts"]:
         if p.get("clip_to"):
             host = by_id.get(p["clip_to"], {})
@@ -145,18 +217,37 @@ def plan_splits(task, bp):
         head = p.get("group") in ("head", "hair", "face", "accessory") and p["id"] != "back_hair"
         box = "face" if p.get("group") == "face" else "head" if head else None
         refs = [f"raw_crops/ref_{box}_orig.png" if box else "original_clean.png"]
-        for filename, kind in [("clay.png", "clay"), ("part_seg.png", "seg")]:
-            if (task/"stage0"/filename).is_file():
-                refs.append(f"raw_crops/ref_{box}_{kind}.png" if box else "stage0/"+filename)
+        ref_roles = ["Reference 1 is the color master"]
+        if has_clay:
+            refs.append(f"raw_crops/ref_{box}_clay.png" if box else "stage0/clay.png")
+            ref_roles.append(f"Reference {len(refs)} is the 3D white clay volume guide")
+        if has_seg:
+            refs.append(f"raw_crops/ref_{box}_seg.png" if box else "stage0/part_seg.png")
+            ref_roles.append(f"Reference {len(refs)} is the semantic part color map")
+        side_note = _side_hint(p["id"])
+        ref_note = "; ".join(ref_roles) + ". "
         for state, name in names.items():
             check(name not in used and Path(name).name == name and name.lower().endswith(".png"),
                   f"Duplicate or invalid layer filename: {name}")
             used.add(name)
-            jobs.append(dict(part=p["id"], state=state, file=name, references=refs,
-                             box=crop[box+"_box"] if box else [0, 0, *crop["canvas"]],
-                             prompt=f"Extract only {p['id']}, state {state}, in exact register with reference 1. "
-                                    "Keep source color and linework. Complete hidden attachment surfaces. "
-                                    "Output one transparent RGBA layer. " + p.get("split_note", "")))
+            jobs.append(dict(
+                part=p["id"],
+                state=state,
+                file=name,
+                references=refs,
+                box=crop[box + "_box"] if box else [0, 0, *crop["canvas"]],
+                box_key=f"{box}_box" if box else None,
+                postprocess=("floodfill_white_bg_defringe_rgba" if background == "white" else "verify_rgba")
+                            + ("_then_paste_crop" if box else ""),
+                prompt=(
+                    f"Extract only {p['id']} ({state}) on {target}. "
+                    "Keep shadows, checkerboards and other parts out of the background. "
+                    f"{ref_note}{side_note}"
+                    "Strictly preserve exact pixel coordinates, framing, scale, colors, and ink linework from Reference 1. "
+                    "Naturally inpaint hidden attachment surfaces behind overlapping foreground parts so joint motion reveals no gaps. "
+                    + p.get("split_note", "")
+                ).strip(),
+            ))
     write_json(task / "stage0/split_jobs.json", jobs)
 
 
@@ -241,12 +332,37 @@ def layers(task, blueprint):
     return order
 
 
-def run(task, stage, box=None):
+def check_native_exports(task, blueprint, packed, exported):
+    """Check the optional textures against their native sources, not against a 1x resize."""
+    sources = {p["id"]: p for p in blueprint["parts"]}
+    meshes = {p["id"]: p for p in exported["parts"]}
+    export = (task / "export").resolve()
+    for part in packed["parts"]:
+        pid = part["id"]
+        source, mesh = sources[pid], meshes[pid]
+        validate_hd_parts(part, export)
+        for key in ("hd_file", "hd_variants"):
+            check(part.get(key) == mesh.get(key), f"{pid}: HD references differ between exports")
+        entries = [(source["source_file"], part.get("hd_file"))]
+        entries.extend((name, part.get("hd_variants", {}).get(key))
+                       for key, name in source.get("variants", {}).items())
+        for name, filename in entries:
+            crop = native_crop(task / "layers" / name, part["bounds"])
+            check(bool(filename) == (crop is not None), f"Missing or stale HD reference: {name}")
+            if filename:
+                with Image.open(export / filename) as image:
+                    check(np.array_equal(np.asarray(crop), np.asarray(image)), f"Stale HD export: {name}")
+
+
+def run(task, stage, box=None, *, preserve_hd=False):
     if stage == "guides":
         prepare_guides(task)
         return
     if stage == "prepare":
         prepare(task)
+        return
+    if stage == "stage0":
+        stage0(task)
         return
     if stage == "structure":
         maps = structure(task)
@@ -285,23 +401,31 @@ def run(task, stage, box=None):
     for p in blueprint["parts"]:
         if p["source_file"] in order:
             sources.extend(task/"layers"/name for name in [p["source_file"], *p.get("variants",{}).values()])
+    receipt = task/"export/build_inputs.json"
+    previous = read_json(receipt) if receipt.is_file() else {}
+    preserve_hd = (preserve_hd or blueprint.get("preserve_hd") is True or
+                   any(name.startswith("layers/.hd/") for name in previous))
+    if preserve_hd:
+        sources += [native_path(layer) for layer in sources[2:] if native_path(layer).is_file()]
     hashes = {}
     for path in sources:
         with path.open("rb") as stream:
             hashes[path.relative_to(task).as_posix()] = hashlib.file_digest(stream,"sha256").hexdigest()
-    receipt = task/"export/build_inputs.json"
     if stage == "build":
         # Produce a complete candidate before publishing. Preserve tuned exports on retries.
         dest = task / "export"
-        if receipt.is_file() and read_json(receipt) == hashes:
-            validate_rig(read_json(dest/"mesh_rig.json"))
+        if previous == hashes:
+            exported = read_json(dest/"mesh_rig.json")
+            validate_rig(exported)
+            if preserve_hd:
+                check_native_exports(task, blueprint, read_json(dest/"rig.json"), exported)
             return
         check(not dest.exists() or not any(dest.iterdir()), "Export already populated; build in a fresh task revision")
         with tempfile.TemporaryDirectory(dir=task) as tmp:
             candidate = Path(tmp)
             shutil.copy2(task/"original_clean.png", candidate/"original_clean.png")
             shutil.copytree(task/"layers", candidate/"layers")
-            cmd_pack_rig(candidate, bp)
+            cmd_pack_rig(candidate, bp, preserve_hd=preserve_hd)
             build_mesh_rig(candidate)
             validate_rig(read_json(candidate/"export/mesh_rig.json"))
             write_json(candidate/"export/build_inputs.json", hashes)
@@ -309,11 +433,13 @@ def run(task, stage, box=None):
                 dest.rmdir()
             (candidate/"export").rename(dest)
         return
-    check(receipt.is_file() and read_json(receipt) == hashes, "Source or blueprint changed since build; rebuild a candidate")
+    check(previous == hashes, "Source or blueprint changed since build; rebuild a candidate")
     exported = read_json(task/"export/mesh_rig.json")
     validate_rig(exported)
     # Compare packed rest textures against the reviewed source layers before capturing poses.
     packed = read_json(task/"export/rig.json")
+    if preserve_hd:
+        check_native_exports(task, blueprint, packed, exported)
     expected = {p["id"]: p for p in read_json(bp)["parts"] if p["source_file"] in order}
     check({p["id"] for p in packed["parts"]} == expected.keys(), "Export parts differ from blueprint")
     for p in packed["parts"]:
@@ -354,12 +480,13 @@ def run(task, stage, box=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["prepare","plan","region","layers","build","guides","structure","poses"])
+    parser.add_argument("stage", choices=["prepare","stage0","plan","region","layers","build","guides","structure","poses"])
     parser.add_argument("--box", type=int, nargs=4, metavar=("X1","Y1","X2","Y2"))
     parser.add_argument("--task-dir", required=True, type=Path)
+    parser.add_argument("--preserve-hd", action="store_true", help="Include native-density crops on build and verify them on poses")
     args = parser.parse_args()
     try:
-        run(args.task_dir.resolve(), args.stage, args.box)
+        run(args.task_dir.resolve(), args.stage, args.box, preserve_hd=args.preserve_hd)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"{args.stage} failed: {exc}\n")
     print(f"{args.stage}: passed")

@@ -9,6 +9,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
+if __package__:
+    from .portrait_hd import validate_hd_parts
+else:
+    from portrait_hd import validate_hd_parts
+
 
 SCHEMA = "l2d_mesh_rig/2.0"
 MOTION = dict(mouse_follow=True, auto_breath=True, auto_blink=True, speaking=False,
@@ -264,7 +269,8 @@ def skin(mesh, ids, bones, part):
                 skin_weights=np.pad(weights, pad).ravel().tolist())
 
 
-def build_mesh_rig(task_dir):
+def build_mesh_rig(task_dir, *, write=True):
+    """Build default geometry and bindings. Preview callers leave tuned files untouched."""
     task = Path(task_dir).resolve()
     export = (task / "export").resolve()
     if not export.is_relative_to(task):
@@ -283,6 +289,8 @@ def build_mesh_rig(task_dir):
         p.pop("_alpha", None)
     mesh_dims = {name: part.get("mesh", [1, 1]) for name, part in parts.items()}
     for name, part in parts.items():
+        if "hd_file" in part or "hd_variants" in part:
+            validate_hd_parts(part, export)
         face = name.startswith(("eye_", "brow_")) or name in ("mouth", "face_base", "hairpin_crescent")
         mesh = geometry(part, export)
         skin(mesh, bindings.get(name, ["Head" if face or part.get("parent") == "head" else "Chest"]), bones, part)
@@ -326,7 +334,8 @@ def build_mesh_rig(task_dir):
     x, y, bw, bh = parts.get("face_base", {}).get("bounds", [*rig["anchors"]["head_pivot"], 0, 0])
     rig.setdefault("framing", {}).setdefault("face_closeup", dict(zoom=3.4, focus=[(x+bw/2)/w, (y+bh/2)/h]))
     rig.update(schema=SCHEMA, bones=list(bones.values()), physics_chains=chains, motion_params=MOTION.copy())
-    write_json(export / "mesh_rig.json", rig)
+    if write:
+        write_json(export / "mesh_rig.json", rig)
     return rig
 
 

@@ -45,6 +45,7 @@ export const api = {
   getMeshRig: (id: string) => request<MeshRig>(assetRoute(id, "mesh-rig")),
   putMeshRig: (id: string, rig: MeshRig) =>
     request<{ ok: true }>(assetRoute(id, "mesh-rig"), "PUT", rig),
+  previewMesh: (id: string) => request<MeshRig>(assetRoute(id, "preview-mesh"), "POST"),
   rebuildMesh: (id: string) => request<MeshRig>(assetRoute(id, "rebuild-mesh"), "POST"),
   runQa: (id: string) => request<QaReport>(assetRoute(id, "run-qa"), "POST"),
   getRigProject: (id: string) => request<RigProject>(assetRoute(id, "rig-project")),
@@ -55,4 +56,3 @@ export const api = {
   bakeSpritesheet: (id: string, body: BakeOptions) =>
     request<BakeResult>(assetRoute(id, "bake-spritesheet"), "POST", body),
 };
-

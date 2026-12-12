@@ -7,6 +7,7 @@ export interface SelectedKey {
 }
 
 export interface RigEditorProps {
+  busy: boolean;
   project: RigProject;
   clip: RigClip;
   bone: RigBone;

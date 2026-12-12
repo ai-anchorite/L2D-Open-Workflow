@@ -68,9 +68,10 @@ export function RigOutline({ project, bone, mode, edit, selectBone }: RigEditorP
         <button aria-label={(item.locked ? "解锁 " : "锁定 ") + item.id} aria-pressed={item.locked}
           onClick={() => changePart(item.id, p => { p.locked = !p.locked; })}>{item.locked ? "锁" : "开"}</button>
       </div>)}</div>
-      {part && <div className="rig-layer-binding"><label>绑定骨骼<select value={part.bone_id} disabled={part.locked || mode !== "setup"}
+      {part && <div className="rig-layer-binding"><label>{part.mesh?"主骨骼":"绑定骨骼"}<select value={part.bone_id} disabled={part.locked || mode !== "setup"}
         onChange={e => { const id = e.target.value; changePart(part.id, p => { p.bone_id = id; }); selectBone(id); }}>
         {project.bones.map(b => <option key={b.id}>{b.id}</option>)}</select></label>
+        {part.mesh && <small>已有网格，修改主骨不会改写顶点权重。</small>}
         <div className="rig-actions"><small>层级 {part.z_index}</small>{[-1, 1].map(dir => {
           const target = parts[parts.indexOf(part) + dir];
           return <button key={dir} aria-label={dir < 0 ? "提高层级" : "降低层级"} disabled={part.locked || !target || target.locked}

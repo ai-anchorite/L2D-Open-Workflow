@@ -136,18 +136,5 @@
         179
       ]
     }
-  ],
-  "b01_joint_overlap": {
-    "pass": true,
-    "joints": {
-      "Swing": {
-        "pass": true,
-        "rest_overlap_px": 204,
-        "rest_probe_cov": 0.935,
-        "min_rot_probe_cov": 0.891,
-        "worst_angle_deg": 45.0
-      }
-    },
-    "qa_sheet": "qa/b01_joint_overlap.png"
-  }
+  ]
 }

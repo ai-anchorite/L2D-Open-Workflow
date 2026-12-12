@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Asset, SlotGroup } from "../engine/types";
 import type { CutsceneConfig } from "../engine/cutsceneTypes";
+import type { PerformanceId } from "../engine/performances";
 import { CAMERA_PRESETS, clamp, evaluateCamera, upsertCameraKeyframe, moveCameraKeyframe, deleteCameraKeyframe, unprojectPoint, type Point } from "../engine/cutsceneEngine";
 import { CutsceneRenderer } from "../engine/cutsceneRenderer";
 import { LayerActorPanel, CutsceneInspector } from "./CutsceneControls";
@@ -32,6 +33,7 @@ function Editor({ asset, assets, select, drafts, notify, initial }: Props & { in
   const [index, setIndex] = useState(0), [parallax, setParallax] = useState(false), [anchor, setAnchor] = useState(false), [safe, setSafe] = useState(false);
   const [exporting, setExport] = useState(false), [ready, setReady] = useState(false), [saving, setSaving] = useState(false);
   const [groups, setGroups] = useState<SlotGroup[]>([]), [defaults, setDefaults] = useState<Record<string, string>>({});
+  const [sequence, setSequence] = useState<PerformanceId[] | null>(null);
   const host = useRef<HTMLDivElement>(null), sun = useRef<HTMLButtonElement>(null), renderer = useRef<CutsceneRenderer | null>(null);
   const mouse = useRef<Point>([0, 0]), drag = useRef(false), groupEdit = useRef(false), groupStart = useRef<CutsceneConfig | null>(null);
   const live = useRef({ cfg, playing, parallax, exporting }); live.current = { cfg, playing, parallax, exporting };
@@ -43,7 +45,7 @@ function Editor({ asset, assets, select, drafts, notify, initial }: Props & { in
     let engine: CutsceneRenderer;
     try {
       engine = new CutsceneRenderer(canvas, initial.cfg, asset.task_dir, assets.filter(a => a.category === "portrait"),
-        (g, d) => { setGroups(g); setDefaults(d); }, notify);
+        (g, d, actions) => { setGroups(g); setDefaults(d); setSequence(actions); }, notify);
       renderer.current = engine;
     } catch (e) { notify(String(e)); canvas.remove(); return; }
     let raf = 0, last = 0, published = 0;
@@ -117,7 +119,7 @@ function Editor({ asset, assets, select, drafts, notify, initial }: Props & { in
       <small>{draft.saved === cfg ? "已保存" : "有未保存编辑"}</small><div className="cs-row"><button disabled={!draft.past.length} onClick={undo}>撤销</button>
         <button disabled={!draft.future.length} onClick={redo}>重做</button><button disabled={saving} onClick={save}>保存场景</button>
         <button className="primary" disabled={!ready || saving} onClick={() => setExport(true)}>导出视频 (MP4/OGV)</button></div></header>
-    <div className="cs-work"><LayerActorPanel {...{ cfg, edit, index, portraits, groups, defaults }} select={setIndex} />
+    <div className="cs-work"><LayerActorPanel {...{ cfg, edit, index, portraits, groups, defaults, sequence }} select={setIndex} />
       <section className="cs-center"><div className="cs-tools">{([["鼠标微视差", parallax, setParallax], ["光源锚点 ☀", anchor, setAnchor], ["安全框", safe, setSafe]] as const)
         .map(([label, on, set]) => <button key={label} aria-pressed={on} onClick={() => set(!on)}>{label}</button>)}</div>
         <div className="cs-screen"><div className="cs-film" ref={host} onPointerMove={e => {

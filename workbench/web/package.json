@@ -1,9 +1,14 @@
 {
   "name": "l2d-workbench",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
+    "audit:head": "node scripts/audit-head.mjs",
+    "audit:occlusion": "node scripts/audit-occlusion.mjs",
+    "audit:face": "node scripts/audit-face.mjs",
+    "audit:mesh": "node scripts/audit-portrait.mjs --mesh",
+    "audit:portrait": "node scripts/audit-portrait.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run"
@@ -16,6 +21,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "playwright-core": "1.63.0",
     "typescript": "~5.9.3",
     "vite": "^6.4.1",
     "vitest": "^4.1.12"

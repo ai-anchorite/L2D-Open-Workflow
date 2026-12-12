@@ -118,7 +118,8 @@ def main() -> None:
     trimmed = crop_box != (0, 0, rgba.width, rgba.height)
     clean = rgba.crop(crop_box) if trimmed else rgba
     clean_path = task_dir / "original_clean.png"
-    clean.save(clean_path, format="PNG")
+    # Keep the original backup intact and export only the normalized pixels.
+    Image.fromarray(np.asarray(clean)).save(clean_path, format="PNG")
 
     clean_arr = np.asarray(clean)
     alpha0_pct = round(float((clean_arr[..., 3] == 0).mean() * 100.0), 2)
@@ -129,10 +130,8 @@ def main() -> None:
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "recipe": args.recipe,
         "asset_id": asset_id,
-        "source_path": str(src),
-        "task_dir": str(task_dir),
-        "original_raw": str(raw_copy),
-        "original_clean": str(clean_path),
+        "original_raw": raw_copy.name,
+        "original_clean": clean_path.name,
         "original_mode": orig_mode,
         "original_size": orig_size,
         "clean_size": [clean.width, clean.height],
@@ -145,7 +144,9 @@ def main() -> None:
     }
     meta_path = task_dir / "task_meta.json"
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(meta, ensure_ascii=False, indent=2))
+    # Shell callers can open the task directly. Stored filenames remain portable.
+    result = dict(meta, task_dir=str(task_dir), original_raw=str(raw_copy), original_clean=str(clean_path))
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,14 @@
 import type { Mesh, MeshRig, Pose, RigPart, Vec2 } from './types'
-import { deformPart, resolveActiveParts, getActivePartMesh, solveFK, transformPoint, pickGrabBone } from './skinning'
+import {faceEnabled,faceVariantMix} from "./faceDeformers"
+import {analyzeFaceTexture,type FaceProfile} from "./faceProfiles"
+import {detailSources,resolveDetails,detailProfiles} from "./textureDetail"
+import {headLayer} from "./headTurn"
+import {refineFacePart} from "./faceGeometry"
+import type { Inspection } from './deformationAudit'
+import { inspectMesh, protectMesh } from './meshConstraints'
+import { enclosedGaps } from './alphaGaps'
+import { findArmJoints, jointPosition, type ArmJoints } from './armJoints'
+import { closedLashMix, deformPart, eyeOpenness, resolveActiveParts, getActivePartMesh, solveFK, transformPoint, pickGrabBone } from './skinning'
 
 /** Zoom is CSS pixels per rig pixel. Pan locates the rig origin in viewport CSS pixels. */
 export interface Camera {
@@ -18,6 +27,10 @@ export function computeFramingCamera(rig: MeshRig, presetName: keyof MeshRig['fr
 }
 
 export interface OverlayOptions {
+  inspection?: Inspection
+  autoFrame?: boolean
+  faceWire?: boolean
+  headWire?: boolean
   wireframe?: boolean
   heatmap?: boolean
   bones?: boolean
@@ -36,10 +49,24 @@ layout(location=1) in vec2 uv;
 uniform vec2 viewport;
 uniform vec3 camera;
 uniform vec3 lipAxis;
+uniform vec4 elbowTurn;
+uniform vec4 wristTurn;
+uniform vec3 sleeve;
+out vec2 elbowOffset;
 out vec2 texCoord;
 out vec2 lipMoments;
+vec2 turn(vec2 p, vec4 joint) {
+  vec2 d = p - joint.xy;
+  return joint.xy + mat2(joint.z, joint.w, -joint.w, joint.z) * d;
+}
 void main() {
-  vec2 screen = (position * camera.x + camera.yz) / viewport;
+  vec2 pos = position;
+  elbowOffset = position - elbowTurn.xy;
+  if (sleeve.z > 0.) {
+    float wrist = smoothstep(sleeve.y - .06, sleeve.y + .06, uv.y);
+    pos = turn(mix(position, turn(position, wristTurn), wrist), elbowTurn);
+  }
+  vec2 screen = (pos * camera.x + camera.yz) / viewport;
   gl_Position = vec4(screen * vec2(2., -2.) + vec2(-1., 1.), 0., 1.);
   texCoord = uv;
   float u = dot(lipAxis.xy, uv) + lipAxis.z;
@@ -50,6 +77,8 @@ const meshFragment = `#version 300 es
 precision highp float;
 in vec2 texCoord;
 in vec2 lipMoments;
+in vec2 elbowOffset;
+uniform vec3 sleeve;
 uniform vec2 smileUV;
 uniform sampler2D baseTexture;
 uniform sampler2D variantTexture;
@@ -58,13 +87,17 @@ uniform float alphaMul;
 uniform float alphaCutoff;
 out vec4 color;
 void main() {
-  // WP1 exports the mouth as two triangles. Restore the interior curvature lost
+  // The rig exporter stores the mouth as two triangles. Restore the interior curvature lost
   // when the corner displacements were interpolated across each triangle.
   vec2 uv = texCoord + smileUV * (lipMoments.x * lipMoments.x - lipMoments.y);
   if (any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) discard;
   vec4 base = texture(baseTexture, uv);
   vec4 variant = texture(variantTexture, uv);
   color = mix(base, variant, variantMix) * alphaMul;
+  // Both segments share a rounded cap at the elbow. The forearm draws on top.
+  if (sleeve.z != 0. && (uv.y - sleeve.x) * sleeve.z < 0.) {
+    color *= 1. - smoothstep(abs(sleeve.z) - 1., abs(sleeve.z) + 1., length(elbowOffset));
+  }
   if (color.a < alphaCutoff) discard;
 }`
 
@@ -147,7 +180,7 @@ function heatColor(w: number) {
   return `rgb(${channel(1)},${channel(2)},${channel(3)})`
 }
 
-function partWeights(part: RigPart, boneId: string) {
+export function partWeights(part: Pick<RigPart,"mesh">, boneId: string) {
   const { bone_ids, skin_indices, skin_weights, vertices } = part.mesh
   const index = bone_ids.indexOf(boneId)
   const values = new Float32Array(vertices.length / 2)
@@ -157,7 +190,7 @@ function partWeights(part: RigPart, boneId: string) {
 }
 
 // A linear CanvasGradient along the gradient of the triangle's barycentric weight field.
-function triangleHeat(ctx: CanvasRenderingContext2D, ax: number, ay: number,
+export function triangleHeat(ctx: CanvasRenderingContext2D, ax: number, ay: number,
   bx: number, by: number, cx: number, cy: number, wa: number, wb: number, wc: number) {
   const det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
   if (Math.abs(det) < 1e-8 || Math.max(wa, wb, wc) - Math.min(wa, wb, wc) < 1e-5) return heatColor(wa)
@@ -178,9 +211,24 @@ export class PortraitRenderer {
   private readonly meshProgram: WebGLProgram
   private readonly resolveProgram: WebGLProgram
   private readonly composite: WebGLTexture
-  private readonly uniforms: Record<'viewport'|'camera'|'alphaMul'|'variantMix'|'alphaCutoff'|'lipAxis'|'smileUV', WebGLUniformLocation | null>
+  private readonly uniforms: Record<'viewport'|'camera'|'alphaMul'|'variantMix'|'alphaCutoff'|'lipAxis'|'smileUV'|'elbowTurn'|'wristTurn'|'sleeve', WebGLUniformLocation | null>
+  private readonly armJoints = new Map<string, ArmJoints>()
   private rig?: MeshRig
   private readonly meshes = new Map<string | Mesh, Geometry>()
+  private readonly faceMeshes = new Map<Mesh, {base: Mesh; variant: Mesh}>()
+  private readonly faceProfiles = new Map<string,FaceProfile>()
+  private details=resolveDetails(new Map(),new Map())
+  private hdProfiles = new Map<string,FaceProfile>()
+  detailStats(){return this.details.stats}
+  underlayStats(){
+    const files=this.rig ? resolveActiveParts(this.rig).flatMap(p=>p.underlay_file?[p.underlay_file]:[]) : []
+    return {loaded:files.filter(file=>this.textures.has(file)).length,total:files.length}
+  }
+  private texture(file:string) {
+    const hd=this.rig?.character_overrides?.hd_textures!==false && this.details.files.get(file)
+    return this.textures.get(hd || file)
+  }
+  private readonly faceOpacity = new Map<RigPart,number>()
   private readonly textures = new Map<string, WebGLTexture>()
   private world?: ReturnType<typeof solveFK>
   private lastPose?: Pose
@@ -202,6 +250,7 @@ export class PortraitRenderer {
     this.resolveProgram = program(gl, resolveVertex, resolveFragment)
     const location = (name: string) => gl.getUniformLocation(this.meshProgram, name)
     this.uniforms = { viewport: location('viewport'), camera: location('camera'),
+      elbowTurn: location('elbowTurn'), wristTurn: location('wristTurn'), sleeve: location('sleeve'),
       lipAxis: location('lipAxis'), smileUV: location('smileUV'),
       alphaMul: location('alphaMul'), variantMix: location('variantMix'), alphaCutoff: location('alphaCutoff') }
     gl.useProgram(this.meshProgram)
@@ -233,7 +282,17 @@ export class PortraitRenderer {
   }
 
   private effectiveCamera(): Camera {
-    const { zoom, panX, panY } = this.camera
+    let { zoom, panX, panY } = this.camera
+    const weight = this.lastOptions?.autoFrame && this.lastPose?.pullBack
+    if (weight && this.rig) {
+      const [w, h] = this.rig.canvas
+      const wide = Math.min(this.width / (w * 1.35), this.height / (h * .625))
+      if (wide < zoom) {
+        zoom += (wide - zoom) * weight
+        panX += (this.width / 2 - wide * w * .48 - panX) * weight
+        panY += (this.height / 2 - wide * h * .28 - panY) * weight
+      }
+    }
     const [ox, oy] = this.characterOffset
     return { zoom, panX: panX + ox * zoom, panY: panY + oy * zoom }
   }
@@ -290,18 +349,39 @@ export class PortraitRenderer {
     const controller = new AbortController()
     this.load = controller
     const files = new Set<string>()
+    const rightArms = new Set<string>()
+    const faceFiles = new Set<string>()
+    for(const part of rig.parts) if(part.mesh.deform_mode==='face_cage') {
+      faceFiles.add(part.file)
+      for(const file of Object.values(part.variants)) if(file)faceFiles.add(file)
+    }
     for (const part of rig.parts) {
+      if (part.id === 'arm_R') rightArms.add(part.file)
       this.meshes.set(part.id, geometry(this.gl, part.mesh))
       files.add(part.file)
       for (const file of Object.values(part.variants)) if (file) files.add(file)
     }
     for (const group of rig.slot_groups ?? []) for (const option of group.options) {
       for (const [id, override] of Object.entries(option.parts)) {
-        if (override.file) files.add(override.file)
+        if (id === 'arm_R' && override.file) rightArms.add(override.file)
+        if (override.file) {
+          files.add(override.file)
+          if (rig.parts.some(p=>p.id===id && p.mesh.deform_mode==='face_cage')) faceFiles.add(override.file)
+        }
         if (override.mesh && !this.meshes.has(override.mesh)) {
           this.meshes.set(override.mesh, geometry(this.gl, override.mesh))
         }
       }
+    }
+    const sources=detailSources(rig.parts,rig.slot_groups)
+    const required=new Set(files)
+    const sizes=new Map<string,Vec2>()
+    for(const p of rig.parts)if(p.underlay_file)files.add(p.underlay_file)
+    for(const g of rig.slot_groups??[])for(const op of g.options)
+      for(const ov of Object.values(op.parts))if(ov.underlay_file)files.add(ov.underlay_file)
+    for (const [base,source] of sources) {
+      files.add(source.file)
+      if(faceFiles.has(base))faceFiles.add(source.file)
     }
     await Promise.all(Array.from(files, async file => {
       const relative = file.split('/').map(encodeURIComponent).join('/')
@@ -312,32 +392,101 @@ export class PortraitRenderer {
         const bitmap = await createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply', imageOrientation: 'from-image' })
         try {
           if (controller.signal.aborted) return
+          if(faceFiles.has(file)) {
+            const profile=analyzeFaceTexture(bitmap)
+            if(profile)this.faceProfiles.set(file,profile)
+            else if(!required.has(file))throw new Error("HD face texture has no usable coverage")
+          }
+          if (rightArms.has(file)) {
+            const joints = findArmJoints(bitmap)
+            if (joints) this.armJoints.set(file, joints)
+          }
           const gl = this.gl
           if (Math.max(bitmap.width, bitmap.height) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error('Image exceeds GPU texture size')
           const tex = gl.createTexture()
           if (!tex) throw new Error('Texture allocation failed')
           this.textures.set(file, tex)
           gl.bindTexture(gl.TEXTURE_2D, tex)
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-          // Bitmap row zero is the PNG's top row; WP1 gives those vertices v=0.
+          // Bitmap row zero is the PNG's top row; the exporter gives those vertices v=0.
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
+          // Filter premultiplied colors and coverage together at every preview scale.
+          gl.generateMipmap(gl.TEXTURE_2D)
           const status = gl.getError()
           if (status !== gl.NO_ERROR) throw new Error(`WebGL texture upload failed (0x${status.toString(16)})`)
+          sizes.set(file,[bitmap.width,bitmap.height])
         } finally { bitmap.close() }
       } catch (cause) {
         if (!controller.signal.aborted) {
           this.gl.deleteTexture(this.textures.get(file) ?? null)
           this.textures.delete(file)
-          this.onTextureError?.(new Error(`Could not load ${url}: ${String(cause)}`))
+          if(required.has(file))this.onTextureError?.(new Error(`Could not load ${url}: ${String(cause)}`))
         }
       }
     }))
+    if(controller.signal.aborted)return
+    this.details=resolveDetails(sources,sizes)
+    this.hdProfiles=detailProfiles(this.faceProfiles,this.details.files)
   }
 
-  /** WP3 owns requestAnimationFrame. The uploaded mesh also supplies the overlay and brush. */
+  // Explicit request only: readback stalls the GPU. Keep framing identical for both
+  // draws, including during gestures where the preview normally zooms out.
+  findGaps(inspection: Inspection) {
+    const gl = this.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
+    const read = () => {
+      const pixels = new Uint8Array(w*h*4)
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      return pixels
+    }
+    const saved = this.camera, options = {...this.lastOptions, inspection}
+    const pose = inspection.sample.pose
+    this.render(pose,options)
+    const posed = read(), {zoom,panX,panY} = this.effectiveCamera()
+    const [ox,oy] = this.characterOffset
+    try {
+      this.camera = {zoom, panX:panX-ox*zoom, panY:panY-oy*zoom}
+      this.render()
+      const sx = this.width/w, sy = this.height/h
+      return enclosedGaps(read(),posed,w,h,Math.ceil(10/(sx*sy))).map(r=>({
+        x:(r.x*sx-panX)/zoom, y:(r.y*sy-panY)/zoom, w:r.w*sx/zoom, h:r.h*sy/zoom,
+      }))
+    } finally {
+      this.camera = saved
+      this.render(pose,options)
+    }
+  }
+
+  // Both pieces of art need their own vertex positions: closed lashes may
+  // be drawn on a different baseline from open lashes on the same canvas.
+  private faceLayers(part:RigPart,pose?:Pose):RigPart[] {
+    if(part.mesh.deform_mode!=='face_cage' || !part.visible) return [part]
+    let pair=this.faceMeshes.get(part.mesh)
+    if(!pair) {
+      const base={...refineFacePart(part).mesh}
+      pair={base,variant:{...base}}
+      this.faceMeshes.set(part.mesh,pair)
+    }
+    const alt=part.variants.closed || part.variants.open
+    const mix=alt && this.textures.has(alt)?faceVariantMix(part,pose):0
+    const out:RigPart[]=[]
+    const insert=(mesh:Mesh,file:string,opacity:number)=>{
+      if(!this.meshes.has(mesh))this.meshes.set(mesh,geometry(this.gl,mesh))
+      const layer={...part,mesh,file}
+      // The two independently deformed strokes overlap. Ordinary source-over
+      // drops their combined opacity to 75% mid-blink, washing black ink grey.
+      const lash=part.id.endsWith('_lashes') && part.variants.closed
+      this.faceOpacity.set(layer,lash ? opacity*(2-opacity) : opacity)
+      out.push(layer)
+    }
+    if(mix<1) insert(pair.base,part.file,1-mix)
+    if(mix>0) insert(pair.variant,alt,mix)
+    return out
+  }
+
+  /** The studio owns requestAnimationFrame. The uploaded mesh also supplies the overlay and brush. */
   render(pose?: Pose, options: OverlayOptions = {}) {
     const rig = this.rig
     if (!rig) return
@@ -345,12 +494,22 @@ export class PortraitRenderer {
     this.lastOptions = options
     const gl = this.gl
     this.world = solveFK(rig, pose?.bones)
-    const sorted = resolveActiveParts(rig).sort((a, b) => a.z_index - b.z_index)
-    const effectiveRig = { ...rig, parts: sorted }
+    const parts = resolveActiveParts(rig).sort((a,b)=>a.z_index-b.z_index)
+    this.faceOpacity.clear()
+    const sorted=faceEnabled(rig)?parts.flatMap(part=>this.faceLayers(part,pose)):parts
+    for(const [i,part] of sorted.entries()) {
+      const alt=part.variants.closed || part.variants.open
+      if(alt && !this.textures.has(alt) && !this.faceOpacity.has(part))
+        sorted[i]={...part,variants:{}}
+    }
+    // Compute landmarks from the original layer list, not the transient variant draws.
+    const effectiveRig = { ...rig, parts, faceProfiles:rig.character_overrides?.hd_textures===false ? this.faceProfiles : this.hdProfiles }
     for (const part of sorted) {
       if (!part.visible) continue
       const g = this.partGeometry(part)
       deformPart(effectiveRig, part, this.world, pose, g.vertices)
+      if (options.inspection?.corrected ?? (rig.character_overrides?.prevent_folds !== false))
+        protectMesh(part.mesh, g.vertices)
       gl.bindBuffer(gl.ARRAY_BUFFER, g.position)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.vertices)
     }
@@ -365,10 +524,17 @@ export class PortraitRenderer {
     gl.uniform2f(this.uniforms.viewport, this.width, this.height)
     const camera = this.effectiveCamera()
     gl.uniform3f(this.uniforms.camera, camera.zoom, camera.panX, camera.panY)
+    // Backing follows its owner's deformed geometry, behind the entire character.
+    // This lets a forelock carry a seam patch without covering eyes or eyebrows.
+    if(rig.character_overrides?.occlusion_underlays!==false)for(const part of sorted)
+      if(part.visible && !part.clip_to && part.underlay_file && part.mesh.deform_mode==='lbs')
+        this.drawPart(part,pose,1,0,part.underlay_file)
     for (const part of sorted) {
       if (!part.visible || part.clip_to) continue
       this.drawPart(part, pose)
-      if (part.clip_children) {
+      // Re-ink brows/lashes only where the fringe actually covered them.
+      const fringe=part.id==='hair_bangs' && sorted.some(p=>p.visible && !p.clip_to && p.anime_overlay_alpha>0)
+      if (part.clip_children || fringe) {
         gl.enable(gl.STENCIL_TEST)
         gl.stencilMask(0xff)
         gl.clear(gl.STENCIL_BUFFER_BIT)
@@ -379,12 +545,12 @@ export class PortraitRenderer {
         gl.colorMask(true, true, true, true)
         gl.stencilMask(0)
         gl.stencilFunc(gl.EQUAL, 1, 0xff)
-        for (const child of sorted) if (child.visible && child.clip_to === part.id) this.drawPart(child, pose)
+        if(part.clip_children)for (const child of sorted)
+          if (child.visible && child.clip_to === part.id) this.drawPart(child, pose)
+        if(fringe)for (const overlay of sorted)
+          if (overlay.visible && !overlay.clip_to && overlay.anime_overlay_alpha > 0)
+            this.drawPart(overlay, pose, overlay.anime_overlay_alpha)
         gl.disable(gl.STENCIL_TEST)
-      }
-      if (part.id === 'hair_bangs') {
-        for (const overlay of sorted) if (overlay.visible && !overlay.clip_to && overlay.anime_overlay_alpha > 0)
-          this.drawPart(overlay, pose, overlay.anime_overlay_alpha)
       }
     }
     gl.disable(gl.BLEND)
@@ -397,19 +563,37 @@ export class PortraitRenderer {
     this.drawOverlay(options, sorted)
   }
 
-  private drawPart(part: RigPart, pose?: Pose, opacity = 1, cutoff = 0) {
-    const base = this.textures.get(part.file)
-    const variantFile = part.variants.closed || part.variants.open
-    const variant = variantFile ? this.textures.get(variantFile) : base
+  faceStats(includeHead=false) {
+    let vertices=0,flips=0
+    const active=this.rig?resolveActiveParts(this.rig):[]
+    const parts=this.faceOpacity.size ? Array.from(this.faceOpacity.keys()) : active
+    if(includeHead && this.faceOpacity.size)parts.push(...active.filter(p=>p.mesh.deform_mode==="lbs" && headLayer(p.id)))
+    for(const part of parts) {
+      if(!part.visible || (part.mesh.deform_mode!=="face_cage" && !(includeHead && headLayer(part.id))))continue
+      if(/_(iris|sclera)$/.test(part.id)&&eyeOpenness(part.id,this.lastPose)<=.08) continue
+      const points=this.partGeometry(part).vertices
+      vertices+=points.length/2
+      const {flipped,invalid}=inspectMesh(part.mesh,points)
+      flips+=flipped+invalid
+    }
+    return {vertices,flips}
+  }
+
+  private drawPart(part: RigPart, pose?: Pose, opacity = 1, cutoff = 0, underlay?:string) {
+    const base = underlay ? this.textures.get(underlay) : this.texture(part.file)
+    const weight=this.faceOpacity.get(part)
+    if(weight!==undefined) opacity*=weight
+    const variantFile = !underlay && weight===undefined && (part.variants.closed || part.variants.open)
+    const variant = variantFile ? this.texture(variantFile) : base
     if (!base || !variant) return
-    const eyeOpen = pose?.eyeOpen ?? 1
+    const eyeOpen = eyeOpenness(part.id, pose)
     const mouthOpen = pose?.mouthOpen ?? 0
     const smoothstep = (e0: number, e1: number, x: number) => {
       const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
       return t * t * (3 - 2 * t)
     }
     const mix = part.variants.closed
-      ? 1 - smoothstep(0.08, 0.34, eyeOpen)
+      ? closedLashMix(eyeOpen)
       : smoothstep(0.06, 0.32, mouthOpen)
     if (part.id.endsWith('_sclera') || part.id.endsWith('_iris')) {
       opacity *= smoothstep(0.08, 0.22, eyeOpen)
@@ -423,7 +607,7 @@ export class PortraitRenderer {
     gl.uniform1f(this.uniforms.variantMix, variantFile ? Math.min(1, Math.max(0, mix)) : 0)
     gl.uniform1f(this.uniforms.alphaMul, opacity)
     gl.uniform1f(this.uniforms.alphaCutoff, cutoff)
-    const smile = part.id === 'mouth' && pose?.mouthSmile
+    const smile = weight===undefined && part.id === 'mouth' && pose?.mouthSmile
     if (smile) {
       const [x, y, width, height] = part.bounds
       const angle = part.lip_tilt_deg * Math.PI / 180
@@ -435,7 +619,24 @@ export class PortraitRenderer {
       gl.uniform3f(this.uniforms.lipAxis, 0, 0, 0)
       gl.uniform2f(this.uniforms.smileUV, 0, 0)
     }
-    gl.bindVertexArray(this.partGeometry(part).vao)
+    const geometry = this.partGeometry(part)
+    gl.bindVertexArray(geometry.vao)
+    const joints = part.id === 'arm_R' && pose?.elbowR && this.armJoints.get(part.file)
+    if (joints && pose?.elbowR) {
+      const elbow = jointPosition(part.mesh, geometry.vertices, joints.elbow.uv)
+      const wrist = jointPosition(part.mesh, geometry.vertices, joints.wrist.uv)
+      if (elbow && wrist) {
+        const angle = pose.wristR ?? 0
+        gl.uniform4f(this.uniforms.wristTurn, ...wrist, Math.cos(angle), Math.sin(angle))
+        gl.uniform4f(this.uniforms.elbowTurn, ...elbow, Math.cos(pose.elbowR), Math.sin(pose.elbowR))
+        for (const side of [-1, 1]) {
+          gl.uniform3f(this.uniforms.sleeve, joints.elbow.uv[1], joints.wrist.uv[1], side * joints.elbow.radius)
+          gl.drawElements(gl.TRIANGLES, part.mesh.triangles.length, gl.UNSIGNED_INT, 0)
+        }
+        gl.uniform3f(this.uniforms.sleeve, 0, 0, 0)
+        return
+      }
+    }
     gl.drawElements(gl.TRIANGLES, part.mesh.triangles.length, gl.UNSIGNED_INT, 0)
   }
 
@@ -448,6 +649,36 @@ export class PortraitRenderer {
     ctx.clearRect(0, 0, this.width, this.height)
     ctx.translate(panX, panY)
     ctx.scale(zoom, zoom)
+    if (options.inspection?.gaps) {
+      ctx.save()
+      ctx.strokeStyle = '#ffbf3d'
+      ctx.lineWidth = 1.5 / zoom
+      const margin = 4/zoom
+      for (const {x,y,w,h} of options.inspection.gaps)
+        ctx.strokeRect(x-margin,y-margin,w+margin*2,h+margin*2)
+      ctx.restore()
+    }
+    if (options.inspection?.highlight) {
+      const {sample, corrected} = options.inspection
+      const part = sorted.find(p => p.id === sample.partId)
+      if (part?.visible) {
+        const vertices = this.partGeometry(part).vertices
+        const start = sample.triangle * 3
+        ctx.save()
+        ctx.beginPath()
+        for (let i=0; i<3; ++i) {
+          const k = 2 * part.mesh.triangles[start+i]
+          ctx.lineTo(vertices[k],vertices[k+1])
+        }
+        ctx.closePath()
+        ctx.lineWidth = 2.5 / zoom
+        ctx.strokeStyle = corrected ? '#54e4ea' : '#ff765e'
+        ctx.fillStyle = corrected ? 'rgba(84,228,234,.3)' : 'rgba(255,118,94,.3)'
+        ctx.fill()
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
     if (options.centerGuide) {
       ctx.strokeStyle = 'rgba(235,245,255,.6)'
       ctx.lineWidth = 1 / zoom
@@ -459,6 +690,7 @@ export class PortraitRenderer {
       ctx.setLineDash([])
     }
     if (options.wireframe || options.heatmap) for (const part of sorted) {
+      if(options.faceWire && part.mesh.deform_mode!=='face_cage' && !(options.headWire && headLayer(part.id)))continue
       if (!part.visible || (options.selectedPartId && part.id !== options.selectedPartId)) continue
       const verts = this.partGeometry(part).vertices
       const weights = options.heatmap && options.selectedPartId === part.id && options.selectedBoneId
@@ -484,7 +716,7 @@ export class PortraitRenderer {
       }
       ctx.globalAlpha = 1
       if (options.wireframe) {
-        ctx.strokeStyle = 'rgba(164,242,255,.55)'
+        ctx.strokeStyle = options.headWire && part.mesh.deform_mode==='lbs' ? 'rgba(255,191,102,.40)' : 'rgba(164,242,255,.55)'
         ctx.lineWidth = .8 / zoom
         ctx.stroke(wire)
       }
@@ -553,6 +785,12 @@ export class PortraitRenderer {
     this.load?.abort()
     for (const tex of this.textures.values()) this.gl.deleteTexture(tex)
     this.textures.clear()
+    this.armJoints.clear()
+    this.faceProfiles.clear()
+    this.hdProfiles.clear()
+    this.details=resolveDetails(new Map(),new Map())
+    this.faceMeshes.clear()
+    this.faceOpacity.clear()
     for (const g of this.meshes.values()) {
       this.gl.deleteVertexArray(g.vao)
       for (const buffer of [g.position, g.uv, g.indices]) this.gl.deleteBuffer(buffer)

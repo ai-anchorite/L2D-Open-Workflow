@@ -263,6 +263,9 @@ def validate_scene_config(cfg, task):
     actor = cfg.get("actor")
     if actor is not None:
         if (not isinstance(actor, dict) or type(actor.get("enabled", False)) is not bool
+                or actor.get("performance", "idle") not in ("idle", "sequence", "wave", "wink", "bow", "look", "nod", "shake", "surprise", "welcome")
+                or type(actor.get("performance_loop", False)) is not bool
+                or not finite(actor.get("performance_start", 0)) or not 0 <= actor.get("performance_start", 0) <= cfg["duration"]
                 or not finite(actor.get("z", 820)) or actor.get("z", 820) <= 0
                 or not finite(actor.get("scale", 0.85)) or actor.get("scale", 0.85) <= 0
                 or not isinstance(actor.get("anchor", [0.5, 0.96]), list)
@@ -310,16 +313,35 @@ def transcode_cutscene_video(task, cfg, webm_bytes, ogv=False):
     out_dir.mkdir(parents=True, exist_ok=True)
     qa_dir.mkdir(parents=True, exist_ok=True)
     mp4 = safe_path(out_dir, cfg.get("output_name", "parallax_25d_60fps.mp4"))
+    sheet = safe_path(qa_dir, "qa_video_keyframes.png")
+    fps = cfg["fps"]
+    frames = max(1, round(fps * cfg["duration"]))
     ff = ffmpeg_bin()
     with TemporaryDirectory(dir=out_dir) as tmp:
         src = Path(tmp) / "capture.webm"
         src.write_bytes(webm_bytes)
+        # MediaRecorder timestamps the warm-up frames before its onstart event.
+        # Browser WebMs may have no duration header. Read packet timestamps without decoding.
+        probe = run_pipeline([ff, "-loglevel", "error", "-i", str(src), "-map", "0:v:0",
+                              "-c:v", "copy", "-progress", "pipe:1", "-f", "null", "-"])
+        times = re.findall(r"^out_time_us=(\d+)", probe, flags=re.MULTILINE)
+        if not times:
+            raise ValueError("No timestamped video frames in recording")
+        lead = max(0, int(times[-1]) / 1_000_000 - cfg["duration"])
+        filters = (f"trim=start={lead:.6f},setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,"
+                   f"fps={fps},tpad=stop_mode=clone:stop={frames}")
+        staged = Path(tmp) / "scene.mp4"
         run_pipeline([
             ff, "-y", "-loglevel", "error", "-i", str(src),
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-vf", filters, "-frames:v", str(frames), "-an",
             "-c:v", "libx264", "-preset", "fast", "-crf", "17",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4),
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(staged),
         ])
+        run_pipeline([ff, "-y", "-loglevel", "error", "-i", str(staged), "-vf",
+                      f"select='not(mod(n,{max(1, frames // 4)}))',scale=480:-2,tile=2x2",
+                      "-frames:v", "1", str(Path(tmp) / "sheet.png")])
+        staged.replace(mp4)
+        (Path(tmp) / "sheet.png").replace(sheet)
         ogv_p = None
         if ogv:
             ogv_p = mp4.with_suffix(".ogv")
@@ -329,8 +351,8 @@ def transcode_cutscene_video(task, cfg, webm_bytes, ogv=False):
         "ok": True,
         "mp4_url": url_for(mp4),
         "ogv_url": url_for(ogv_p) if ogv_p and ogv_p.is_file() else None,
-        "keyframes_url": None,
-        "frames": int(round(cfg["fps"] * cfg["duration"])),
+        "keyframes_url": url_for(sheet),
+        "frames": frames,
         "fps": cfg["fps"],
         "size": [cfg["width"], cfg["height"]],
     }
@@ -415,6 +437,20 @@ class Handler(BaseHTTPRequestHandler):
                 if pieces[:2] == ["api", "library"] and len(pieces) == 3 and method == "PATCH":
                     return self.respond(store.patch(pieces[2], self.body()))
                 if pieces[:2] == ["api", "asset"] and len(pieces) == 4:
+                    if pieces[-1] == "preview-mesh":
+                        if method != "POST":
+                            return self.respond({"error": "Method not allowed"}, 405)
+                        # LibraryStore.asset() can persist its index. Preview must be read-only,
+                        # including when this is the first request to a fresh workspace.
+                        tasks = safe_path(store.root, "tasks")
+                        task = safe_path(tasks, pieces[2])
+                        meta = safe_path(task, "task_meta.json")
+                        if task.parent != tasks or task.name != pieces[2] or not meta.is_file():
+                            raise FileNotFoundError("Unknown asset")
+                        if read_json(meta).get("recipe") != "recipe_a":
+                            raise ValueError("Mesh rig requires a portrait asset")
+                        safe_path(task, "export", "rig.json")
+                        return self.respond(build_mesh_rig(task, write=False))
                     asset = store.asset(pieces[2])
                     task = safe_path(store.root, "tasks", asset["task_dir"])
                     action = pieces[-1]
@@ -484,15 +520,16 @@ class Handler(BaseHTTPRequestHandler):
                     mesh = safe_path(export, "mesh_rig.json")
                     if action == "mesh-rig" and method == "GET":
                         return self.respond(read_json(mesh) if mesh.is_file() else build_mesh_rig(task))
-                    if action == "mesh-rig" and method == "PUT":
-                        rig = self.body()
-                        validate_rig(rig)
+                    if (action, method) in (("mesh-rig", "PUT"), ("rebuild-mesh", "POST")):
+                        if action == "rebuild-mesh":
+                            rig = build_mesh_rig(task, write=False)
+                        else:
+                            rig = self.body()
+                            validate_rig(rig)
                         if mesh.is_file():
                             atomic_bytes(safe_path(export, "mesh_rig.json.bak"), mesh.read_bytes())
                         write_json(mesh, rig)
-                        return self.respond({"ok": True})
-                    if action == "rebuild-mesh" and method == "POST":
-                        return self.respond(build_mesh_rig(task))
+                        return self.respond(rig if action == "rebuild-mesh" else {"ok": True})
             raise FileNotFoundError("Unknown API endpoint")
         if method != "GET":
             return self.respond({"error": "Method not allowed"}, 405)

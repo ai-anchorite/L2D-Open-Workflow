@@ -1,0 +1,67 @@
+.performance-sequence {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.performance-sequence summary {
+  padding: 9px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.performance-sequence summary small {
+  float: right;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.performance-sequence fieldset {
+  min-width: 0;
+}
+
+.performance-sequence button,
+.performance-sequence select {
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.sequence-add,
+.performance-sequence li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+}
+
+.performance-sequence ol {
+  max-height: 190px;
+  margin: 6px 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.performance-sequence li {
+  grid-template-columns: minmax(0, 1fr) repeat(3, 27px);
+  padding: 2px 0;
+}
+
+.performance-sequence li button {
+  min-height: 27px;
+}
+
+.sequence-preview {
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sequence-preview span {
+  font-size: 10px;
+  color: var(--amber);
+}
+
+.sequence-play {
+  width: 100%;
+  color: var(--amber);
+}

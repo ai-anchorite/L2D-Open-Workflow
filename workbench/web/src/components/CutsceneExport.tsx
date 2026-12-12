@@ -51,7 +51,8 @@ export function CutsceneExport({ id, cfg, renderer, close, onSaved }: {
   close: () => void; onSaved: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null), control = useRef<AbortController | null>(null);
-  const [mode, setMode] = useState("bake"), [ogv, setOgv] = useState(false), [status, setStatus] = useState("");
+  const animate = cfg.actor?.enabled && cfg.actor.performance && cfg.actor.performance !== "idle";
+  const [mode, setMode] = useState(animate && recordingType() ? "live" : "bake"), [ogv, setOgv] = useState(false), [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false), [result, setResult] = useState<BakeVideoResult>(), [stamp, setStamp] = useState(0);
   const mime = recordingType();
   useEffect(() => { dialog.current?.showModal(); return () => control.current?.abort(); }, []);
@@ -83,6 +84,7 @@ export function CutsceneExport({ id, cfg, renderer, close, onSaved }: {
     <fieldset disabled={busy}><label><input type="radio" checked={mode === "bake"} onChange={() => setMode("bake")} />服务端精准烘焙</label>
       <label><input type="radio" disabled={!mime} checked={mode === "live"} onChange={() => setMode("live")} />实机录制活体演出</label>
       {!mime && <small>此浏览器缺少 WebM 舞台录制支持</small>}
+      {animate && mode === "bake" && <small>精准烘焙使用当前角色静帧。选择实机录制可导出角色动作。</small>}
       <label><input type="checkbox" checked={ogv} onChange={e => setOgv(e.target.checked)} />同时导出 OGV</label></fieldset>
     <button className="primary" disabled={busy} onClick={run}>保存场景并导出</button><p role="status">{status}</p>
     {result && <><video controls loop src={fresh(result.mp4_url)} /><div className="cs-row"><a download href={fresh(result.mp4_url)}>下载 MP4</a>

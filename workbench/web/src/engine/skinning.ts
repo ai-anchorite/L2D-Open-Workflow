@@ -1,4 +1,7 @@
 import type { Bone, Mesh, MeshRig, Pose, RigPart, SlotGroup, Vec2 } from './types'
+import {faceEnabled, faceRig, deformFaceStack} from "./faceDeformers"
+import { writeLockedRow } from './weightLocks'
+import {headLayer, headProjection, layerOffset, type Projection} from './headTurn'
 
 export function activeOption(rig: MeshRig, group: SlotGroup) {
   return group.options.find(o => o.id === rig.active_slots?.[group.id])
@@ -17,7 +20,10 @@ export function resolveActiveParts(rig: MeshRig): EffectivePart[] {
     let part: EffectivePart = base
     for (const option of overrides) {
       const ov = option[base.id]
-      if (ov) part = { ...part, ...ov, visible: base.visible && (ov.visible ?? part.visible),
+      if (ov) part = { ...part, ...ov,
+        underlay_file: ov.underlay_file ?? (ov.file && ov.file !== part.file ? undefined : part.underlay_file),
+        hd_file: ov.hd_file ?? (ov.file && ov.file !== part.file ? undefined : part.hd_file),
+        visible: base.visible && (ov.visible ?? part.visible),
         slotMesh: ov.mesh ? ov.mesh !== base.mesh : part.slotMesh }
     }
     return part
@@ -139,6 +145,18 @@ function faceLayerDepth(partId: string): number {
   return 0.24
 }
 
+export function eyeOpenness(partId: string, pose?: Pose): number {
+  const shared = pose?.eyeOpen ?? 1
+  if (partId.startsWith('eye_L_')) return pose?.eyeOpenL ?? shared
+  if (partId.startsWith('eye_R_')) return pose?.eyeOpenR ?? shared
+  return shared
+}
+
+export function closedLashMix(openness: number): number {
+  const t = clamp01((openness - .08) / (.34 - .08))
+  return 1 - t * t * (3 - 2 * t)
+}
+
 function deformFace(rig: MeshRig, part: RigPart, head: Affine, pose: Pose | undefined, out: VertexBuffer) {
   const vertices = part.mesh.vertices
   const [px, py] = part.pivot
@@ -148,11 +166,18 @@ function deformFace(rig: MeshRig, part: RigPart, head: Affine, pose: Pose | unde
   const yaw = pose?.yaw ?? 0, pitch = pose?.pitch ?? 0
   const eye = part.id.endsWith('_iris') || part.id.endsWith('_sclera')
   const iris = eye && part.id.endsWith('_iris')
+  const lashes = part.id.endsWith('_lashes')
   const clipParent = part.clip_to ? rig.parts.find(p => p.id === part.clip_to) : undefined
-  const eyeY = iris ? (clipParent?.pivot[1] ?? py) : py
+  const scleraId = lashes ? part.id.replace(/_lashes$/, '_sclera') : undefined
+  const sclera = scleraId ? rig.parts.find(p => p.id === scleraId) : clipParent
+  const eyeY = sclera?.pivot[1] ?? py
   const scleraW = clipParent ? clipParent.bounds[2] : width
   const scleraH = clipParent ? clipParent.bounds[3] : height
-  const eyeScale = 0.04 + 0.96 * Math.min(1.12, pose?.eyeOpen ?? 1)
+  const openness = eyeOpenness(part.id, pose)
+  const eyeScale = 0.04 + 0.96 * Math.min(1.12, Math.max(0, openness))
+  // Closed lash art is authored in its final position. Release the open mesh as it fades in.
+  const lashMix = lashes && part.variants.closed ? closedLashMix(openness) : 0
+  const lashScale = Math.max(.24, eyeScale) * (1 - lashMix) + lashMix
   const brow = part.id.startsWith('brow_')
   const browRotation = (pose?.browAngle ?? 0) * (part.id.endsWith('_L') ? 1 : -1) * Math.PI / 20
   const browCos = Math.cos(browRotation), browSin = Math.sin(browRotation)
@@ -175,6 +200,8 @@ function deformFace(rig: MeshRig, part: RigPart, head: Affine, pose: Pose | unde
         y += Math.max(-1, Math.min(1, pose.gazeY)) * scleraH * 0.10
       }
       y += (eyeScale - 1) * (y - eyeY)
+    } else if (lashes && pose) {
+      y += (lashScale - 1) * (y - eyeY)
     } else if (brow && pose) {
       const bx = x - px, by = y - py
       x += (browCos - 1) * bx - browSin * by
@@ -200,6 +227,28 @@ function deformFace(rig: MeshRig, part: RigPart, head: Affine, pose: Pose | unde
   }
 }
 
+// Move an attachment at its pivot so a wide, rigid ornament keeps its silhouette.
+// The palette applies the shift with the existing painted weights, including for
+// attachments with a secondary chain. The FK hierarchy is parent-first.
+function projectHeadAttachment(rig: MeshRig, part: RigPart, palette: Affine[], head: Affine,
+  yaw: number, pitch: number, depth: number, project?:Projection) {
+  const attached = new Set(['Head'])
+  for (const bone of rig.bones) {
+    if (bone.parent && attached.has(bone.parent)) attached.add(bone.id)
+  }
+  const ids = part.mesh.bone_ids
+  if (!ids.some(id => attached.has(id))) return
+  const { cx, cy, radius } = faceCageFrame(rig)
+  const [dx, dy] = project ? project("mount",...part.pivot) : head25DOffset(...part.pivot, cx, cy, radius, yaw, pitch, depth,
+    faceLayerDepth(part.id), ...part.parallax)
+  const tx = head.a * dx + head.c * dy, ty = head.b * dx + head.d * dy
+  for (let i = 0; i < ids.length; ++i) {
+    if (!attached.has(ids[i])) continue
+    const m = palette[i]
+    palette[i] = { ...m, tx: m.tx + tx, ty: m.ty + ty }
+  }
+}
+
 export function deformPart<T extends VertexBuffer>(rig: MeshRig, part: RigPart,
   world: ReadonlyMap<string, Affine>, pose: Pose | undefined, out: T): T
 export function deformPart(rig: MeshRig, part: RigPart,
@@ -209,7 +258,9 @@ export function deformPart(rig: MeshRig, part: RigPart, world: ReadonlyMap<strin
   const mesh = part.mesh
   if (out.length !== mesh.vertices.length) throw new Error('Vertex buffer length differs from mesh')
   if (mesh.deform_mode === 'face_cage') {
-    deformFace(rig, part, world.get('Head') ?? identity, pose, out)
+    const head = world.get('Head') ?? identity
+    if (pose && faceEnabled(rig) && deformFaceStack(rig, part, head, pose, out)) return out
+    deformFace(rig, part, head, pose, out)
     return out
   }
   const palette = mesh.bone_ids.map(id => world.get(id) ?? identity)
@@ -217,8 +268,14 @@ export function deformPart(rig: MeshRig, part: RigPart, world: ReadonlyMap<strin
   const depth = rig.motion_params.face_3d_depth
   const isHeadHair = part.id === 'hair_bangs' || part.id === 'hair_side_L' || part.id === 'hair_side_R'
     || part.id === 'back_hair' || part.id === 'earring_L' || part.id === 'earring_R'
-  const headM = isHeadHair ? (world.get('Head') ?? identity) : identity
-  const frame = isHeadHair && (yaw || pitch) ? faceCageFrame(rig) : undefined
+  const headM = world.get('Head') ?? identity
+  const project=headProjection(rig,pose)
+  const layer=project && headLayer(part.id)
+  const shift=project && layer && layerOffset(project,layer,part)
+  const frame = !shift && isHeadHair && (yaw || pitch) ? faceCageFrame(rig) : undefined
+  const anchor=frame && faceEnabled(rig)?faceRig(rig).anchor:0
+  if (!shift && !isHeadHair && depth && (yaw || pitch))
+    projectHeadAttachment(rig, part, palette, headM, yaw, pitch, depth,project)
 
   for (let i = 0; i < mesh.vertices.length; i += 2) {
     const x = mesh.vertices[i], y = mesh.vertices[i + 1]
@@ -229,8 +286,11 @@ export function deformPart(rig: MeshRig, part: RigPart, world: ReadonlyMap<strin
       dx += w * ((m.a - 1) * x + m.c * y + m.tx)
       dy += w * (m.b * x + (m.d - 1) * y + m.ty)
     }
-    // Synchronize head-mounted hair/earrings with the unified 2.5D head turn so bangs & side locks stay glued to the face!
-    if (frame) {
+    if(shift){
+      const [sx,sy]=shift(x,y)
+      dx+=headM.a*sx+headM.c*sy
+      dy+=headM.b*sx+headM.d*sy
+    }else if (frame) {
       let layerDepth = 0, px = 0, py = 0, influence = 1
       if (part.id === 'hair_bangs') {
         layerDepth = 0.40; px = 0.55; py = 0.35
@@ -243,6 +303,10 @@ export function deformPart(rig: MeshRig, part: RigPart, world: ReadonlyMap<strin
         layerDepth = -0.35; px = -0.25; py = -0.10
         influence = clamp01(1 - Math.max(0, y - frame.cy) / Math.max(1, part.bounds[3] * 0.65))
       }
+      // Preserve shoulder coverage when a cropped hair layer has a cutout
+      // behind the neck. Chain motion remains independent from head parallax.
+      if (anchor && (part.id.startsWith('hair_side_') || part.id==='back_hair'))
+        influence *= 1-anchor*clamp01((y-frame.cy)/frame.radius)
       if (influence > 0.001) {
         const [hdx, hdy] = head25DOffset(
           x, y, frame.cx, frame.cy, frame.radius, yaw, pitch, depth, layerDepth, px, py,
@@ -304,20 +368,23 @@ function boneSegmentDist(x: number, y: number, bone: Bone): number {
 }
 
 function findFallbackBoneIndex(
-  mesh: Mesh, index: number, vx: number, vy: number, bones?: readonly Bone[],
+  mesh: Mesh, index: number, vx: number, vy: number, bones?: readonly Bone[], locked?: ReadonlySet<string>,
 ): number {
-  if (mesh.bone_ids.length <= 1) return index
+  const fallback = locked
+    ? mesh.bone_ids.findIndex((id,k) => k !== index && !locked.has(id))
+    : index === 0 ? 1 : 0
+  if (fallback < 0) return -1
   if (bones && bones.length) {
     const byId = new Map(bones.map(b => [b.id, b]))
     const cur = byId.get(mesh.bone_ids[index])
-    if (cur?.parent) {
+    if (cur?.parent && !locked?.has(cur.parent)) {
       const pi = mesh.bone_ids.indexOf(cur.parent)
       if (pi >= 0 && pi !== index) return pi
     }
-    let best = index === 0 ? 1 : 0
+    let best = fallback
     let bestDist = Infinity
     for (let k = 0; k < mesh.bone_ids.length; k++) {
-      if (k === index) continue
+      if (k === index || locked?.has(mesh.bone_ids[k])) continue
       const b = byId.get(mesh.bone_ids[k])
       if (!b) continue
       const d = boneSegmentDist(vx, vy, b)
@@ -325,28 +392,31 @@ function findFallbackBoneIndex(
     }
     return best
   }
-  return index === 0 ? 1 : 0
+  return fallback
 }
 
 export type PaintMode = 'add' | 'sub' | 'smooth'
 
-/** Mutates WP1's packed buffers. Brush position, radius and optional posed positions are canvas pixels. */
+/** Mutates the packed mesh buffers. Brush position, radius and optional posed positions are canvas pixels. */
 export function paintVertexWeights(part: Pick<RigPart,"mesh"|"locked">, boneId: string, canvasX: number, canvasY: number,
   brushRadius: number, strength: number, mode: PaintMode,
   deformedVerts?: ArrayLike<number>, bones?: readonly Bone[]): void {
-  if (part.locked || brushRadius <= 0 || strength <= 0) return
+  if (part.locked || !boneId || brushRadius <= 0 || strength <= 0 ||
+      ![canvasX, canvasY, brushRadius, strength].every(Number.isFinite)) return
   const mesh = part.mesh, points = deformedVerts ?? mesh.vertices
+  if (mesh.locked_bones?.includes(boneId)) return
+  const locked = mesh.locked_bones?.length ? new Set(mesh.locked_bones) : undefined
   if (points.length !== mesh.vertices.length) throw new Error('Brush vertex buffer length differs from mesh')
   let index = mesh.bone_ids.indexOf(boneId)
   if (index < 0) {
-    if (mode === 'sub') return
-    index = mesh.bone_ids.push(boneId) - 1
+    if (mode !== 'add') return
+    index = mesh.bone_ids.length // Commit a new palette entry only on a real hit.
   }
   const adjacency = mode === 'smooth' ? neighbors(mesh) : undefined
   const before = adjacency?.map((_, i) => influences(mesh, i).get(index) ?? 0)
   for (let i = 0; i < points.length / 2; ++i) {
     const d = Math.hypot(points[2 * i] - canvasX, points[2 * i + 1] - canvasY)
-    if (d >= brushRadius) continue
+    if (!Number.isFinite(d) || d >= brushRadius) continue
     const amount = clamp01(strength) * (0.5 + 0.5 * Math.cos(Math.PI * d / brushRadius))
     const row = influences(mesh, i), old = row.get(index) ?? 0
     let target = old + (mode === 'sub' ? -amount : amount)
@@ -355,18 +425,41 @@ export function paintVertexWeights(part: Pick<RigPart,"mesh"|"locked">, boneId: 
       for (const n of adjacency[i]) total += before[n]
       target = adjacency[i].size ? old + amount * (total / adjacency[i].size - old) : old
     }
-    target = clamp01(target)
+    const fixed: Influence[] | undefined = locked ? [] : undefined
+    let reserved = 0
+    if (locked && fixed) for (const [k,w] of row) {
+      if (!locked.has(mesh.bone_ids[k])) continue
+      fixed.push([k,w])
+      reserved += w
+      row.delete(k)
+    }
+    const budget = 1-reserved
+    if (budget <= Number.EPSILON || fixed?.length === 4) continue
+    target = Math.min(budget, clamp01(target))
+    if (Math.abs(target - old) <= Number.EPSILON) continue
     row.delete(index)
-    if (!row.size && mesh.bone_ids.length > 1) {
-      const fb = findFallbackBoneIndex(mesh, index, mesh.vertices[2 * i], mesh.vertices[2 * i + 1], bones)
+    if (!row.size) {
+      if (mesh.bone_ids.length <= 1) continue
+      const fb = findFallbackBoneIndex(mesh, index, mesh.vertices[2 * i], mesh.vertices[2 * i + 1], bones, locked)
+      if (fb < 0) continue
       row.set(fb, 1)
     }
     const others = [...row.entries()]
+    if (others.length === 4 - (fixed?.length ?? 0)) {
+      // Reserve one slot for an explicit add. Truncating after normalization
+      // would discard a weak first dab on every pass. Avoid displacing a
+      // strong binding with a brush fringe (<0.1%) or incidental smoothing.
+      others.sort((a, b) => b[1] - a[1])
+      if (target < .001 || (mode === 'smooth' && target <= others.at(-1)![1] * (1 - target/budget))) continue
+      others.pop()
+    }
     const total = others.reduce((s, entry) => s + entry[1], 0)
     if (total > 0) {
-      for (const entry of others) entry[1] *= (1 - target) / total
+      for (const entry of others) entry[1] *= (budget - target) / total
     }
-    writeWeights(mesh, i, [...others, [index, target]], index)
+    if (index === mesh.bone_ids.length) mesh.bone_ids.push(boneId)
+    if (fixed) writeLockedRow(mesh, i, fixed, [...others, [index, target]])
+    else writeWeights(mesh, i, [...others, [index, target]], index)
   }
 }
 
@@ -391,7 +484,9 @@ export function paintWeightStroke(
 
 /** Rebuild just the part's existing palette with mesh_builder.skin's capsule scores. */
 export function recomputeWeightsForPart(part: EffectivePart, bones: readonly Bone[]) {
+  if (part.locked) return
   const mesh = part.mesh, byId = new Map(bones.map(b => [b.id, b]))
+  const locked = mesh.locked_bones?.length ? new Set(mesh.locked_bones) : undefined
   const binding = mesh.bone_ids.map(id => {
     const b = byId.get(id)
     if (!b) throw new Error('Missing bone: ' + id)
@@ -451,7 +546,10 @@ export function recomputeWeightsForPart(part: EffectivePart, bones: readonly Bon
       const otherScores = scores.reduce((s, [id, w]) => s + (id === 0 ? 0 : w), 0)
       scores[0][1] += 12 * fade * fade * otherScores
     }
-    writeWeights(mesh, i, scores)
+    if (locked) {
+      const fixed = [...influences(mesh,i)].filter(([k]) => locked.has(mesh.bone_ids[k]))
+      writeLockedRow(mesh, i, fixed, scores.filter(([k]) => !locked.has(mesh.bone_ids[k])))
+    } else writeWeights(mesh, i, scores)
   }
 }
 
@@ -536,6 +634,10 @@ export function deleteCustomBone(rig: MeshRig, boneId: string): boolean {
   for (const group of rig.slot_groups ?? []) for (const option of group.options)
     for (const ov of Object.values(option.parts)) if (ov.mesh) meshes.add(ov.mesh)
   for (const mesh of meshes) {
+    if (mesh.locked_bones?.includes(boneId)) {
+      mesh.locked_bones = mesh.locked_bones.filter(id => id !== boneId)
+      if (!mesh.locked_bones.length) delete mesh.locked_bones
+    }
     const index = mesh.bone_ids.indexOf(boneId)
     if (index < 0) continue
     mesh.bone_ids.splice(index, 1)

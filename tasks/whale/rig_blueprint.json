@@ -258,5 +258,13 @@
       "z_index": 21
     }
   ],
-  "label": "鲸鱼娘"
+  "label": "鲸鱼娘",
+  "character_overrides": {
+    "face_deformers": {
+      "enabled": true
+    },
+    "head_turn": {
+      "enabled": true
+    }
+  }
 }

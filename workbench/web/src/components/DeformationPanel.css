@@ -1,0 +1,17 @@
+.audit h2 {align-items:center}
+.audit small {display:block;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
+.audit progress {display:block;width:100%;margin-top:8px}
+.audit button {font-size:12px; padding:4px 7px; min-height:26px}
+.audit .check {margin:10px 0}
+.audit-results {display:grid;grid-template-columns:1fr auto auto;gap:7px 13px;align-items:center;margin:13px 0;padding:10px;background:#101620;border:1px solid var(--line);border-radius:5px;font-variant-numeric:tabular-nums}
+.audit-results :not(:nth-child(3n+1)) {text-align:right}
+.audit-results b:nth-child(3n) {color:var(--cyan)}
+.audit-compare {border-left:2px solid var(--amber);padding:2px 0 2px 9px}
+.audit-compare small {margin:4px 0 8px}
+.audit-compare .check {margin-bottom:0}
+.audit-rows {display:grid;gap:4px;margin:8px 0 14px}
+.audit-rows button {display:flex;align-items:center;justify-content:space-between;font-variant-numeric:tabular-nums}
+.audit-rows i {color:var(--amber);font-size:9px}
+.audit-rows button:disabled {opacity:.72;background:transparent;color:var(--muted)}
+.audit button[aria-pressed=true] {border-color:var(--amber)}
+.audit [role=alert] {color:#ffa09b}

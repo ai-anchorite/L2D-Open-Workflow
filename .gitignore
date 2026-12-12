@@ -6,4 +6,14 @@ dist/
 library/
 *.bak
 .env*
-tasks/*/qa/qa_report.json
+*.tsbuildinfo
+*.log
+*.tmp
+.pytest_cache/
+coverage/
+tasks/*/original_raw.*
+tasks/*/qa/
+tasks/*/raw_crops/
+tasks/*/stage0/
+tasks/*/export/frames/
+tasks/*/export/spritesheet/

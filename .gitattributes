@@ -1,0 +1,3 @@
+*.png binary
+# Build receipts hash the bytes of the blueprint.
+tasks/*/rig_blueprint.json -text

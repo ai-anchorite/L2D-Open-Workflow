@@ -1,3 +1,5 @@
+import type { PerformanceId } from "./performances";
+
 export type CutsceneEase = "smooth" | "linear" | "ease_in" | "ease_out";
 
 export interface CameraKeyframe {
@@ -33,11 +35,14 @@ export interface CutsceneLayer {
 
 export interface CutsceneActor {
   enabled: boolean;
-  asset_id: string;                
+  asset_id: string;
   z: number;                        // 如 820
   anchor: [number, number];         // 角色脚底中心在 1920x1080 归一化坐标，如 [0.50, 0.96]
   scale: number;                    // 角色高度占画布高度比例，如 0.88
   expression: "calm" | "happy" | "surprised" | "serious";
+  performance?: "idle" | "sequence" | PerformanceId;
+  performance_start?: number;
+  performance_loop?: boolean;
   speaking: boolean;
   waist_wave_amp: number;           // 覆盖或缩放 S 曲线幅度
   slots: Record<string, string>;    // 如 { outfit: "bridge_officer", arms_pose: "sides_sleeve" }

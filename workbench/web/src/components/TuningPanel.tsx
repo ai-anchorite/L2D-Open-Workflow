@@ -2,6 +2,10 @@ import { useState } from "react";
 import type { Bone, Expression, MeshRig, MotionParams, PhysicsChain, RigPart } from "../engine/types";
 import { activeOption, resolveActiveParts, recomputeWeightsForPart, type PaintMode } from "../engine/skinning";
 import type { Edit } from "./OutlineSidebar";
+import { expressionOffsets } from "../engine/faceSettings";
+import type { PerformanceId } from "../engine/performances";
+import { PerformanceSequence } from "./PerformanceSequence";
+import { FaceControls } from "./FaceControls";
 
 export interface Brush { mode: PaintMode; radius: number; strength: number }
 type NumericKeys<T> = { [K in keyof T]-?: NonNullable<T[K]> extends number ? K : never }[keyof T];
@@ -21,9 +25,6 @@ const chainRanges: RangeSpec<PhysicsChain>[] = [
 ];
 const expressions = { calm:"平静", happy:"开心", surprised:"惊讶", serious:"严肃" } as const;
 const offsets = { brow_y:"眉高", brow_angle:"眉角", mouth_smile:"微笑", mouth_open_bias:"张嘴", eye_open_bias:"睁眼" };
-export function expressionOffsets(rig: MeshRig) {
-  return rig.character_overrides.expression_offsets as Partial<Expression> | undefined;
-}
 function Range({ label, value, min, max, step, change }: { label:string; value:number; min:number; max:number; step:number; change:(n:number)=>void }) {
   return <label className="range"><span>{label}</span><output>{value.toFixed(step >= 1 ? 0 : 2)}</output>
     <input type="range" value={value} min={min} max={max} step={step} onChange={e => change(e.target.valueAsNumber)}/></label>;
@@ -33,8 +34,8 @@ function Check({label,value,change}:{label:string;value:boolean;change:()=>void}
 }
 type Props = {selectSlot:(group:string, option:string)=>void; rig:MeshRig; bone?:Bone; part?:RigPart; edit:Edit; demo:boolean; setDemo:(b:boolean)=>void;
   auto:boolean; setAuto:(b:boolean)=>void; brush:Brush; setBrush:(b:Brush)=>void; rebuild:()=>void; busy:boolean;
-  begin:()=>void; end:()=>void};
-export function TuningPanel({selectSlot,rig,bone,part,edit,demo,setDemo,auto,setAuto,brush,setBrush,rebuild,busy,begin,end}:Props) {
+  playSequence:(ids:PerformanceId[])=>void; begin:()=>void; end:()=>void};
+export function TuningPanel({selectSlot,rig,bone,part,edit,demo,setDemo,auto,setAuto,brush,setBrush,rebuild,busy,begin,end,playSequence}:Props) {
   const [tab,setTab] = useState(0), [chainId,setChain] = useState("");
   const chain = rig.physics_chains.find(c => c.id === chainId) ?? rig.physics_chains[0];
   const motion = rig.motion_params;
@@ -50,7 +51,12 @@ export function TuningPanel({selectSlot,rig,bone,part,edit,demo,setDemo,auto,set
     <button key={t} aria-pressed={i===tab} onClick={() => setTab(i)}>{t}</button>)}</div>
     <div className="tune-scroll" onPointerDown={e => { if (e.target instanceof HTMLInputElement && e.target.type === "range") begin(); }}
       onPointerUp={end} onPointerCancel={end} onBlur={end}>
-    {tab === 0 && <>{!!rig.slot_groups?.length && <section className="appearance-slots"><h3>造型与换装</h3>
+    {tab === 0 && <>
+      <PerformanceSequence rig={rig} edit={edit} disabled={busy} onPlay={playSequence}/>
+      <FaceControls rig={rig} edit={edit} begin={begin} end={end}/>
+      <h3>表情预设</h3><div className="tools">{(Object.keys(expressions) as (keyof typeof expressions)[]).map(k =>
+        <button key={k} aria-pressed={motion.active_expression === k} onClick={() => edit(() => { motion.active_expression=k; })}>{expressions[k]}</button>)}</div>
+      {!!rig.slot_groups?.length && <section className="appearance-slots"><h3>造型与换装</h3>
       {rig.slot_groups.map(group => <fieldset key={group.id}><legend>{group.label}</legend><div>
         {group.options.map(option => <button key={option.id} aria-pressed={activeOption(rig, group)?.id === option.id}
           onClick={() => selectSlot(group.id, option.id)}>{option.label}</button>)}
@@ -58,8 +64,7 @@ export function TuningPanel({selectSlot,rig,bone,part,edit,demo,setDemo,auto,set
       {([["mouse_follow","鼠标跟随"],["auto_breath","自动呼吸"],["auto_blink","自动眨眼"],["speaking","说话口型"],["waist_wave_enabled","腰部 S 波"]] as const).map(([k,t]) =>
         <Check key={k} label={t} value={motion[k]} change={() => edit(() => { motion[k] = !motion[k]; })}/>)}
       </div><Check label="自动大动态演示" value={demo} change={() => setDemo(!demo)}/>
-      {ranges(motion,motionRanges)}<h3>表情预设</h3><div className="tools">{(Object.keys(expressions) as (keyof typeof expressions)[]).map(k =>
-        <button key={k} aria-pressed={motion.active_expression === k} onClick={() => edit(() => { motion.active_expression=k; })}>{expressions[k]}</button>)}</div>
+      {ranges(motion,motionRanges)}
       <h3>表情叠加偏移</h3>{(Object.keys(offsets) as (keyof Expression)[]).map(k => <Range key={k} label={offsets[k]} min={-1} max={1} step={.01}
         value={expressionOffsets(rig)?.[k] ?? 0} change={v => edit(() => { rig.character_overrides.expression_offsets={...expressionOffsets(rig),[k]:v}; })}/>)}</>}
     {tab === 1 && <><h3>全局风场</h3>{ranges(motion,[["wind_strength","风力",0,4,.01],["wind_angle_deg","风向（°）",-180,180,1]])}

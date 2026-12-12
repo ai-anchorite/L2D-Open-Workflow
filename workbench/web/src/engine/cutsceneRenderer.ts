@@ -2,6 +2,8 @@ import { api } from "../api/client";
 import { clamp, evaluateCamera, projectPlaneQuad, projectPoint3D, type Point } from "./cutsceneEngine";
 import { CutscenePlanes } from "./cutscenePlanes";
 import type { CutsceneActor, CutsceneConfig, CutsceneLights } from "./cutsceneTypes";
+import { durationOf, performances, readSequence, sequenceAt, type PerformanceId } from "./performances";
+import { faceControls, expressionOffsets } from "./faceSettings";
 import { PhysicsRuntime } from "./physics";
 import type { Asset, MeshRig, SlotGroup } from "./types";
 import { computeFramingCamera, PortraitRenderer } from "./webglRenderer";
@@ -9,6 +11,46 @@ import { computeFramingCamera, PortraitRenderer } from "./webglRenderer";
 function surface(w: number, h: number) {
   const c = document.createElement("canvas"); c.width = w; c.height = h; return c;
 }
+
+/** Keep the actor's authored aspect, height and foot anchor independent of sampling resolution. */
+export function actorCorners(a: CutsceneActor, w: number, h: number, [cw, ch]: Point): Point[] {
+  const [x, y] = a.anchor, half = a.scale * h * cw / (2 * w * ch);
+  return [[x - half, y - a.scale], [x + half, y - a.scale], [x + half, y], [x - half, y]];
+}
+
+// Four megapixels per surface keeps even a noisy RGBA snapshot under the bake service's 20 MiB limit.
+const actorPixelBudget = 4 * 1024 * 1024;
+export function actorSurfaceSize([cw, ch]: Point, quad: Point[], maxSide: number, previous?: Point): Point {
+  const edge = (i: number, j: number) => Math.hypot(quad[i][0] - quad[j][0], quad[i][1] - quad[j][1]);
+  // Use the larger projected edge on each axis. Camera tilt can magnify just one end.
+  const density = Math.max(edge(0, 1) / cw, edge(2, 3) / cw, edge(0, 3) / ch, edge(1, 2) / ch);
+  const longest = Math.max(cw, ch);
+  const target = Math.max(192, Math.ceil(1.25 * density * longest / 96) * 96);
+  const limit = Math.min(maxSide, Math.floor(longest * Math.sqrt(actorPixelBudget / (cw * ch))));
+  const side = Math.min(target, limit);
+  if (previous) {
+    const last = Math.max(...previous);
+    // Hysteresis keeps small changes in camera projection from reallocating all four buffers.
+    if (last <= limit && last >= side * .9 && last <= side * 1.3) return previous;
+  }
+  return [Math.max(1, Math.floor(side * cw / longest)), Math.max(1, Math.floor(side * ch / longest))];
+}
+
+function actorPerformanceAt(actor: CutsceneActor, sequence: readonly PerformanceId[], time: number) {
+  const id = actor.performance;
+  const elapsed = time - (actor.performance_start ?? 0);
+  if (!id || id === "idle" || elapsed < 0) return;
+  if (id === "sequence") {
+    if (!sequence.length) return;
+    if (!actor.performance_loop) return sequenceAt(sequence, elapsed);
+    const duration = sequence.reduce((sum, action) => sum + durationOf(action), 0);
+    return sequenceAt(sequence, elapsed % duration);
+  }
+  const action = performances.find(item => item.id === id);
+  if (!action || (!actor.performance_loop && elapsed >= action.duration)) return;
+  return { id, time: elapsed % action.duration };
+}
+
 function glow(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, color: string, strength: number) {
   if (strength <= 0) return;
   ctx.save(); ctx.translate(x, y); ctx.scale(rx, ry); ctx.globalAlpha = clamp(strength, 0, 1);
@@ -21,10 +63,12 @@ export class CutsceneRenderer {
   private planes: CutscenePlanes;
   private images = new Map<string, { image: HTMLImageElement; tex: WebGLTexture; blur: number }>();
   private actorId = "";
-  private actor?: { renderer: PortraitRenderer; rig: MeshRig; physics: PhysicsRuntime; canvas: HTMLCanvasElement; ready: boolean; slots: Record<string, string> };
-  private raw = surface(832, 1248);
-  private lit = surface(832, 1248);
-  private rim = surface(832, 1248);
+  private actor?: { renderer: PortraitRenderer; rig: MeshRig; physics: PhysicsRuntime; canvas: HTMLCanvasElement;
+    maxSide: number; size?: Point;
+    ready: boolean; slots: Record<string, string>; sequence: PerformanceId[] };
+  private raw = surface(1, 1);
+  private lit = surface(1, 1);
+  private rim = surface(1, 1);
   private fx = surface(640, 360);
   private actorTexture: WebGLTexture;
   private fxTexture: WebGLTexture;
@@ -34,7 +78,8 @@ export class CutsceneRenderer {
   private stars: { x: number; y: number; z: number; r: number; phase: number }[] = [];
   private particleKey = "";
   constructor(private canvas: HTMLCanvasElement, cfg: CutsceneConfig, task: string, private portraits: Asset[],
-    private onSlots: (groups: SlotGroup[], defaults: Record<string, string>) => void, private onError: (message: string) => void) {
+    private onSlots: (groups: SlotGroup[], defaults: Record<string, string>, sequence: PerformanceId[] | null) => void,
+    private onError: (message: string) => void) {
     canvas.width = cfg.width; canvas.height = cfg.height;
     this.planes = new CutscenePlanes(canvas);
     this.actorTexture = this.planes.texture(); this.fxTexture = this.planes.texture();
@@ -51,15 +96,15 @@ export class CutsceneRenderer {
   getCanvas() { return this.canvas; }
   ready(cfg: CutsceneConfig) {
     return !this.pendingImages && !this.imageFailed && (!cfg.actor?.enabled ||
-      (this.actorId === cfg.actor.asset_id && this.actor?.ready));
+      (this.actorId === cfg.actor.asset_id && this.actor?.ready && !!this.actor.size));
   }
-  captureActorSnapshotPng() { return this.actor?.ready ? this.raw.toDataURL("image/png").split(",")[1] : undefined; }
+  captureActorSnapshotPng() { return this.actor?.size ? this.raw.toDataURL("image/png").split(",")[1] : undefined; }
   private releaseActor() {
     if (this.actor) { this.actor.renderer.dispose(); this.actor.canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext(); }
     this.actor = undefined;
   }
   private async mount(id: string) {
-    this.releaseActor(); this.actorId = id; this.onSlots([], {});
+    this.releaseActor(); this.actorId = id; this.onSlots([], {}, null);
     const asset = this.portraits.find(a => a.id === id);
     if (!id) return;
     if (!asset) { this.onError("找不到演出立绘 · " + id); return; }
@@ -67,27 +112,45 @@ export class CutsceneRenderer {
     try {
       const rig = structuredClone(await api.getMeshRig(id));
       if (this.disposed || id !== this.actorId || generation !== this.generation) return;
-      const canvas = surface(832, 1248);
+      const canvas = surface(1, 1);
       let failed = false;
       const renderer = new PortraitRenderer(canvas, undefined, e => { failed = true; this.onError(e.message); });
-      this.actor = { rig, canvas, renderer, ready: false, slots: { ...rig.active_slots }, physics: new PhysicsRuntime(rig) };
-      renderer.resize(832, 1248, 1);
+      const gl = canvas.getContext("webgl2")!, stage = this.planes.gl;
+      const maxSide = Math.min(stage.getParameter(stage.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_TEXTURE_SIZE),
+        gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+      this.actor = { rig, canvas, renderer, maxSide, ready: false, slots: { ...rig.active_slots },
+        sequence: readSequence(rig), physics: new PhysicsRuntime(rig) };
       await renderer.loadRig(rig, asset.task_dir);
       if (this.actor?.renderer !== renderer) return;
-      renderer.camera = computeFramingCamera(rig, "full_body", 832, 1248);
       this.actor.ready = !failed;
-      this.onSlots(rig.slot_groups ?? [], this.actor.slots);
+      this.onSlots(rig.slot_groups ?? [], this.actor.slots, this.actor.sequence);
     } catch (e) { if (!this.disposed && id === this.actorId) this.onError(String(e)); }
   }
   private generation = 0;
-  private drawActor(a: CutsceneActor, lights: CutsceneLights | undefined, star: Point, anchor: Point, dt: number, gaze: Point) {
+  private drawActor(a: CutsceneActor, quad: Point[], lights: CutsceneLights | undefined, star: Point, anchor: Point, t: number, dt: number, gaze: Point) {
     const live = this.actor; if (!live?.ready) return;
+    const size = actorSurfaceSize(live.rig.canvas, quad, live.maxSide, live.size);
+    const [w, h] = size;
+    if (size !== live.size) {
+      live.renderer.camera = computeFramingCamera(live.rig, "full_body", w, h);
+      live.renderer.resize(w, h, 1);
+      for (const layer of [this.raw, this.lit, this.rim]) {
+        if (layer.width !== w) layer.width = w;
+        if (layer.height !== h) layer.height = h;
+      }
+      live.size = size;
+    }
     live.rig.active_slots = { ...live.slots, ...a.slots };
     live.rig.motion_params.waist_wave_amp = a.waist_wave_amp;
     live.rig.motion_params.waist_wave_enabled = true;
-    live.renderer.render(live.physics.update(dt, { expression: a.expression, speaking: a.speaking, pointerX: gaze[0], pointerY: gaze[1] }));
+    const performance = actorPerformanceAt(a, live.sequence, t);
+    // The real-time recorder seeks to t=0 with a zero delta before its first frame.
+    const step = dt === 0 && a.performance && a.performance !== "idle" ? 1 / 120 : dt;
+    live.renderer.render(live.physics.update(step, {
+      expression: a.expression, speaking: a.speaking, pointerX: gaze[0], pointerY: gaze[1],
+      faceControls: faceControls(live.rig), overrides: expressionOffsets(live.rig), performance
+    }));
     const raw = this.raw.getContext("2d")!, ctx = this.lit.getContext("2d")!;
-    const w = this.raw.width, h = this.raw.height;
     raw.clearRect(0, 0, w, h); raw.drawImage(live.canvas, 0, 0);
     ctx.clearRect(0, 0, w, h); ctx.drawImage(this.raw, 0, 0);
     ctx.save(); ctx.globalCompositeOperation = "source-atop"; ctx.globalAlpha = clamp(a.ambient_strength, 0, 1);
@@ -97,7 +160,9 @@ export class CutsceneRenderer {
       const rim = this.rim.getContext("2d")!;
       rim.clearRect(0, 0, w, h); rim.drawImage(this.raw, 0, 0);
       rim.save(); rim.globalCompositeOperation = "destination-out";
-      rim.drawImage(this.raw, -7 * Math.cos(angle), -7 * Math.sin(angle));
+      // The original art direction used a seven-pixel offset on a 1248-pixel-tall actor.
+      const radius = 7 * h / 1248;
+      rim.drawImage(this.raw, -radius * Math.cos(angle), -radius * Math.sin(angle));
       rim.globalCompositeOperation = "source-in"; rim.fillStyle = lights.color; rim.fillRect(0, 0, w, h); rim.restore();
       ctx.globalAlpha = clamp(a.rim_light * lights.intensity, 0, 1); ctx.drawImage(this.rim, 0, 0);
       ctx.globalAlpha = clamp(a.console_glow * lights.console_intensity, 0, 1);
@@ -161,9 +226,10 @@ export class CutsceneRenderer {
     if (a) jobs.push({
       z: a.z, draw: () => {
         if (!this.actor?.ready) return;
-        const [x, y] = a.anchor, half = a.scale * h / (3 * w);
-        this.drawActor(a, light, star, point([x, y - a.scale * .5], a.z), dt, [clamp(cam.x / 35, -1, 1), clamp(cam.y / 12, -1, 1)]);
-        this.planes.draw(this.actorTexture, ([[x - half, y - a.scale], [x + half, y - a.scale], [x + half, y], [x - half, y]] as Point[]).map(p => point(p, a.z)));
+        const [x, y] = a.anchor;
+        const quad = actorCorners(a, w, h, this.actor.rig.canvas).map(p => point(p, a.z));
+        this.drawActor(a, quad, light, star, point([x, y - a.scale * .5], a.z), t, dt, [clamp(cam.x / 35, -1, 1), clamp(cam.y / 12, -1, 1)]);
+        this.planes.draw(this.actorTexture, quad);
       }
     });
     jobs.sort((a, b) => b.z - a.z).forEach(j => j.draw());

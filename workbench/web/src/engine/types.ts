@@ -1,4 +1,4 @@
-/** WP1 wire formats. Mesh positions and bone endpoints are full-canvas pixels, +Y down. */
+/** Rig wire formats. Mesh positions and bone endpoints are full-canvas pixels, +Y down. */
 export type Vec2 = [number, number];
 export type ExpressionName = "calm" | "happy" | "surprised" | "serious";
 export type FramingName = "dialogue_bust" | "face_closeup" | "full_body";
@@ -21,6 +21,7 @@ export interface Mesh {
   uvs: number[];
   triangles: number[];
   bone_ids: string[];
+  locked_bones?: string[];
   skin_indices: number[];
   skin_weights: number[];
   deform_mode: "lbs" | "face_cage";
@@ -41,12 +42,17 @@ export interface RigPart {
   lip_tilt_deg: number;
   cast_shadow_on: string;
   variants: Record<string, string>;
+  /** Higher-density versions of exactly the same normalized UV rectangles. */
+  hd_file?: string;
+  /** Optional occluded artwork behind this part, using its exact mesh and UV. */
+  underlay_file?: string;
+  hd_variants?: Record<string,string>;
   visible: boolean;
   locked: boolean;
   mesh: Mesh;
 }
 
-export type PartOverride = Partial<Pick<RigPart, "file" | "bounds" | "pivot" | "z_index" | "visible" | "mesh">> & {
+export type PartOverride = Partial<Pick<RigPart, "file" | "hd_file" | "underlay_file" | "bounds" | "pivot" | "z_index" | "visible" | "mesh">> & {
   arm_sway_scale?: number;
 };
 
@@ -136,8 +142,14 @@ export interface Pose {
   gazeX: number;
   gazeY: number;
   eyeOpen: number;
+  eyeOpenL?: number;
+  eyeOpenR?: number;
+  elbowR?: number;
+  wristR?: number;
+  pullBack?: number;
   mouthOpen: number;
   mouthSmile: number;
+  mouthRound?: number;
   browY: number;
   browAngle: number;
 }

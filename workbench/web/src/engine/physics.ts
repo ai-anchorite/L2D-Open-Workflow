@@ -1,17 +1,27 @@
 import { getActiveArmSwayScale, solveFK } from "./skinning";
-import type { Bone, Expression, MeshRig, Pose } from "./types";
+import type { Bone, Expression, ExpressionName, MeshRig, Pose } from "./types";
+import type { FaceAdjustment } from "./faceSettings";
+import { faceEnabled } from "./faceDeformers";
+import { headLayer, headProjection, linkedHead } from "./headTurn";
+import { performBody, performFace, sampleFrame, type PerformanceFrame } from "./performances";
 
 const STEP = 1 / 120;
 const RAD = Math.PI / 180;
 const neutralExpression: Expression = {
   brow_y: 0, brow_angle: 0, mouth_smile: 0, mouth_open_bias: 0, eye_open_bias: 1,
 };
+const defaults: Record<ExpressionName, Expression> = {
+  calm: neutralExpression,
+  happy: { ...neutralExpression, brow_y: .36, mouth_smile: .95, eye_open_bias: .78 },
+  surprised: { ...neutralExpression, brow_y: .98, mouth_open_bias: .55, eye_open_bias: 1.13 },
+  serious: { ...neutralExpression, brow_y: -.5, brow_angle: -.74, mouth_smile: -.72, eye_open_bias: .87 }
+};
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const approach = (value: number, target: number, rate: number) =>
   value + (target - value) * -Math.expm1(-rate * STEP);
 
 /** Pointer and gaze use [-1, 1], positive right/down. Angle targets use radians.
- * Supply the current input each frame. Expression overrides are additive in WP1 units. */
+ * Supply the current input each frame. Expression overrides are additive in the rig’s native units. */
 export interface PhysicsInput {
   grab?: { boneId: string; dx: number; dy: number } | null;
   pointerX?: number;
@@ -24,6 +34,10 @@ export interface PhysicsInput {
   speaking?: boolean;
   expression?: keyof MeshRig["expressions"];
   overrides?: Partial<Expression>;
+  faceControls?: FaceAdjustment;
+  performance?: PerformanceFrame;
+  /** Fixed-step pose source for the close-up. No ambient body or pointer motion. */
+  headPreview?: (seconds:number)=>Pose;
 }
 
 interface Spring { value: number; velocity: number }
@@ -60,6 +74,7 @@ const neutral = (): Pose => ({
 /** Stateful simulation. Rig tuning and hierarchy edits are read live; dt is in seconds. */
 export class PhysicsRuntime {
   private pose = neutral();
+  private readonly baseFace = neutral();
   private elapsed = 0;
   private phase = 0;
   private remainder = 0;
@@ -92,11 +107,36 @@ export class PhysicsRuntime {
     while (this.remainder + 1e-12 >= STEP) {
       this.remainder = Math.max(0, this.remainder - STEP);
       this.elapsed += STEP;
-      const next = { ...this.pose, bones: {} as Pose["bones"] };
-      this.face(next, input);
+      if(input.headPreview) {
+        const sample=input.headPreview(this.elapsed);
+        const next={...sample,bones:{...sample.bones}};
+        this.secondary(next,0,null,0);
+        this.pose=next;
+        continue;
+      }
+      this.face(this.baseFace, input);
+      const next: Pose = { ...this.baseFace, bones: {} };
+      const frame = input.performance;
+      const cue = frame && sampleFrame(frame, this.remainder);
+      if (cue) performFace(next, this.rig, cue);
+      // Pin only the requested channels on the output pose. Automatic speech
+      // and expression springs continue to run while the user edits a shape.
+      const manual = input.faceControls;
+      if (manual) {
+        next.mouthOpen = manual.mouthOpen ?? next.mouthOpen;
+        next.mouthSmile = manual.mouthSmile ?? next.mouthSmile;
+        next.browAngle = manual.browAngle ?? next.browAngle;
+        next.browY = manual.browY ?? next.browY;
+      }
+      if (faceEnabled(this.rig)) {
+        const speaking = input.speaking ?? this.rig.motion_params.speaking;
+        next.mouthRound = manual?.mouthRound ?? (speaking && manual?.mouthOpen === undefined
+          ? .30 * next.mouthOpen * Math.sin(this.elapsed * 11.3 + .7) : 0);
+      }
       const breath = this.rig.motion_params.auto_breath ? Math.sin(this.elapsed * 1.45) : 0;
       this.spine(next, breath, input.grab);
-      this.secondary(next, breath, input.grab);
+      if (cue) performBody(next, this.rig, cue);
+      this.secondary(next, breath, input.grab, cue?.tail ?? 0);
       this.pose = next;
     }
     return this.pose;
@@ -115,16 +155,23 @@ export class PhysicsRuntime {
     const head = input.grab?.boneId === "Head" ? input.grab : null;
     const hx = follow(this.grabHeadX, Math.tanh((head?.dx ?? 0) / 180), 78, 8.2);
     const hy = follow(this.grabHeadY, Math.tanh((head?.dy ?? 0) / 180), 78, 8.2);
-    this.look.yaw = approach(this.look.yaw, targetAngle(input.yaw, x, p.head_yaw_max), 8);
-    this.look.pitch = approach(this.look.pitch, targetAngle(input.pitch, y, p.head_pitch_max), 8);
+    const manual = input.faceControls;
+    this.look.yaw = approach(this.look.yaw, targetAngle(input.yaw, manual?.turn?.[0] ?? x, p.head_yaw_max), 8);
+    this.look.pitch = approach(this.look.pitch, targetAngle(input.pitch, manual?.turn?.[1] ?? y, p.head_pitch_max), 8);
     this.look.roll = approach(this.look.roll, targetAngle(input.roll, x * 0.45, p.head_roll_max), 6);
     pose.yaw = this.look.yaw + hx * 22 * RAD;
     pose.pitch = this.look.pitch + hy * 16 * RAD;
+    if(linkedHead(this.rig)){
+      // Pointer and grab share one range, including near the configured limits.
+      pose.yaw=clamp(pose.yaw,-p.head_yaw_max*RAD,p.head_yaw_max*RAD);
+      pose.pitch=clamp(pose.pitch,-p.head_pitch_max*RAD,p.head_pitch_max*RAD);
+    }
     pose.roll = this.look.roll + hx * 14 * RAD;
-    pose.gazeX = approach(pose.gazeX, clamp(input.gazeX ?? x, -1, 1), 13);
-    pose.gazeY = approach(pose.gazeY, clamp(input.gazeY ?? y, -1, 1), 13);
+    pose.gazeX = approach(pose.gazeX, clamp(input.gazeX ?? manual?.gaze?.[0] ?? x, -1, 1), 13);
+    pose.gazeY = approach(pose.gazeY, clamp(input.gazeY ?? manual?.gaze?.[1] ?? y, -1, 1), 13);
 
-    const expr = this.rig.expressions[input.expression ?? p.active_expression];
+    const name = input.expression ?? p.active_expression;
+    const expr = this.rig.expressions?.[name] ?? defaults[name];
     const target = (key: keyof Expression) =>
       (expr?.[key] ?? neutralExpression[key]) + (input.overrides?.[key] ?? 0);
     pose.browY = approach(pose.browY, target("brow_y"), 7);
@@ -137,11 +184,13 @@ export class PhysicsRuntime {
     const blinkTime = this.elapsed - this.nextBlink;
     let lid = 1;
     if (blinkTime >= 0.23) this.nextBlink += this.blinkInterval();
-    else if (blinkTime >= 0 && p.auto_blink) {
+    else if (blinkTime >= 0 && p.auto_blink && !input.performance) {
       const t = blinkTime < 0.085 ? 1 - blinkTime / 0.085 : (blinkTime - 0.085) / 0.145;
       lid = t * t * (3 - 2 * t);
     }
     pose.eyeOpen = clamp(lid * this.eyeBias, 0, 1.3);
+    pose.eyeOpenL = manual?.eyeL;
+    pose.eyeOpenR = manual?.eyeR;
 
     const t = this.elapsed;
     const syllable = Math.max(0, 0.28 + 0.45 * Math.sin(17 * t)
@@ -201,7 +250,7 @@ export class PhysicsRuntime {
     return old;
   }
 
-  private secondary(pose: Pose, breath: number, grab: PhysicsInput["grab"]) {
+  private secondary(pose: Pose, breath: number, grab: PhysicsInput["grab"], tail: number) {
     const p = this.rig.motion_params;
     const bones = new Map(this.rig.bones.map(b => [b.id, b]));
     const previousLocals = { ...this.pose.bones };
@@ -246,14 +295,26 @@ export class PhysicsRuntime {
     }
 
     const wind = p.wind_angle_deg * RAD;
+    const windX = Math.cos(wind), windY = Math.sin(wind);
     const t = this.elapsed;
     const gust = p.wind_strength * (1 + 0.48 * Math.sin(1.8 * t)
       + 0.24 * Math.sin(3.7 * t + 0.5));
+    const project=headProjection(this.rig,pose);
     for (const chain of this.rig.physics_chains) {
       const root = bones.get(chain.bone_ids[0]);
       const parent = root?.parent && world.get(root.parent);
       if (!root || !parent) continue;
-      const [x, y] = root.head;
+      let [x, y] = root.head;
+      if(project && (root.role==="earring" || root.role==="hair_chain")) {
+        const owner=this.rig.parts.find(part=>headLayer(part.id) && part.mesh.bone_ids.includes(root.id));
+        const layer=owner && headLayer(owner.id);
+        if(owner && layer){
+          // The spring responds to acceleration of the projected socket.
+          // Only the renderer translates the mesh.
+          const [dx,dy]=project(layer,...(layer==="ear"?owner.pivot:root.head));
+          x+=dx;y+=dy;
+        }
+      }
       const driver = this.measure(root,
         parent.a * x + parent.c * y + parent.tx, parent.b * x + parent.d * y + parent.ty,
         Math.atan2(parent.b, parent.a));
@@ -271,15 +332,22 @@ export class PhysicsRuntime {
         if (!s) { s = { value: 0, velocity: 0 }; this.segments.set(id, s); }
         const sx = bone.tail[0] - bone.head[0], sy = bone.tail[1] - bone.head[1];
         const length = Math.max(1, Math.hypot(sx, sy));
-        const windTorque = (sx * Math.sin(wind) - sy * Math.cos(wind)) / length;
+        // Only the force perpendicular to the current world-space link turns it.
+        // Cap the projected acceleration once so diagonal motion gets the same limit.
+        const m = world.get(id)!;
+        const ux = (m.a * sx + m.c * sy) / length, uy = (m.b * sx + m.d * sy) / length;
+        const windTorque = ux * windY - uy * windX;
+        const transverseAcceleration = driver.ax * uy - driver.ay * ux;
         const turbulence = p.auto_breath ? 0.12 * Math.sin(2.7 * t - 0.6 * k) : 0;
-        const inertia = (clamp(driver.ax, -2500, 2500) * sy / length / 160
+        const inertia = (clamp(transverseAcceleration, -2500, 2500) / 160
           - clamp(driver.omega, -8, 8) * 3) * chain.reaction / (1 + k);
         const coupling = k === 0 ? 0 : 0.31 * chain.stiffness * upstreamAngle
           + 2.2 * upstreamSpeed;
         const separation = Math.abs(k - grabbedIndex);
         const grabForce = separation === 0 ? pull : separation === 1 ? .4 * pull : 0;
-        const force = grabForce + inertia + coupling + gust * chain.wind_scale * windTorque * 7
+        const tailTorque = chain.id.endsWith("tail") && !grab
+          ? -tail * chain.stiffness * limit * .57 / (1 + k) : 0;
+        const force = tailTorque + grabForce + inertia + coupling + gust * chain.wind_scale * windTorque * 7
           + turbulence + chain.gravity_bias * sx / length;
         advance(s, force, chain.stiffness, chain.damping);
         const angle = limit > 0 ? limit * Math.tanh(s.value / limit) : 0;

@@ -37,7 +37,14 @@
       257.7
     ]
   },
-  "character_overrides": {},
+  "character_overrides": {
+    "face_deformers": {
+      "enabled": true
+    },
+    "head_turn": {
+      "enabled": true
+    }
+  },
   "parts": [
     {
       "id": "back_hair",

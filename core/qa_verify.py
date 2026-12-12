@@ -202,7 +202,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Verify single RGBA image or full L2D task layers (G01-G05).")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--task-dir", help="Path to task directory containing original_clean.png and layers/")
-    group.add_argument("--single", help="Inspect a single PNG/image file (e.g. Flow NB3 RGBA smoke test)")
+    group.add_argument("--single", help="Inspect a single image")
     parser.add_argument("--all-transparent", action="store_true", help="Require layer 0 (L1) to also be transparent (for Recipe A/B)")
     parser.add_argument("--order", nargs="*", default=None, help="Explicit ordered filenames in layers/")
     parser.add_argument("--clean-slivers", action="store_true", help="Automatically erase tiny detached alpha debris (<12px)")
@@ -247,6 +247,7 @@ def main() -> None:
     for idx, f in enumerate(files):
         expect_trans = True if args.all_transparent else (idx > 0)
         rep = inspect_single_image(f, expect_transparent=expect_trans, clean_slivers=args.clean_slivers)
+        rep["path"] = "layers/" + f.name
         size_match = tuple(rep["size"]) == tuple(base_size)
         rep["gates"]["G02_canvas_align"] = size_match
         if not size_match:
@@ -310,9 +311,9 @@ def main() -> None:
         "G03_rest_fidelity": g03,
         "layers": layer_reports,
         "artifacts": {
-            "recomposited": str(recomp_path),
-            "composite_sheet": str(sheet_path),
-            "diff_sheet": str(diff_path) if diff_path else None,
+            "recomposited": recomp_path.relative_to(task_dir).as_posix(),
+            "composite_sheet": sheet_path.relative_to(task_dir).as_posix(),
+            "diff_sheet": diff_path.relative_to(task_dir).as_posix() if diff_path else None,
         },
     }
     report_path = qa_dir / "qa_report.json"

@@ -16,6 +16,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
+if __package__:
+    from .portrait_hd import native_crop, save_layer, split_native, valid_hd_size
+else:
+    from portrait_hd import native_crop, save_layer, split_native, valid_hd_size
+
 
 def parse_color_mask(rgb: np.ndarray, target: tuple[int, int, int], tol: int = 58) -> np.ndarray:
     diff = np.abs(rgb.astype(np.int16) - np.array(target, dtype=np.int16)[None, None, :])
@@ -121,13 +126,16 @@ def cmd_crop_head(task_dir: Path, pad_ratio: float = 0.38) -> dict:
     return crop_meta
 
 
-def cmd_paste_crop(task_dir: Path, crop_img: Path, box_key: str, out_file: Path, split_lr: tuple[str, str] | None = None) -> dict:
+def cmd_paste_crop(task_dir: Path, crop_img: Path, box_key: str, out_file: Path,
+                   split_lr: tuple[str, str] | None = None, *, preserve_hd: bool = False) -> dict:
     meta = json.loads((task_dir / "raw_crops" / "crop_meta.json").read_text(encoding="utf-8-sig"))
     W, H = meta["canvas"]
     x1, y1, x2, y2 = meta[box_key]
     bw, bh = x2 - x1, y2 - y1
 
-    src = Image.open(crop_img).convert("RGBA")
+    with Image.open(crop_img) as image:
+        src = image.convert("RGBA")
+    native = src if preserve_hd and valid_hd_size(src.size, (bw, bh)) else None
     if src.size != (bw, bh):
         src = src.resize((bw, bh), Image.LANCZOS)
 
@@ -135,8 +143,7 @@ def cmd_paste_crop(task_dir: Path, crop_img: Path, box_key: str, out_file: Path,
     full.paste(src, (x1, y1))
 
     if split_lr is None:
-        out_file.parent.mkdir(parents=True, exist_ok=True)
-        full.save(out_file, format="PNG")
+        save_layer(out_file, full, native, meta[box_key])
         return {"saved": [str(out_file)], "canvas": [W, H], "box": [x1, y1, x2, y2]}
 
     # Split spatially disjoint Left / Right pairs around face_center_x (or bimodal x centroid gap)
@@ -171,9 +178,12 @@ def cmd_paste_crop(task_dir: Path, crop_img: Path, box_key: str, out_file: Path,
 
     out_r = out_file.parent / split_lr[0]
     out_l = out_file.parent / split_lr[1]
-    out_r.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(right_arr, mode="RGBA").save(out_r, format="PNG")
-    Image.fromarray(left_arr, mode="RGBA").save(out_l, format="PNG")
+    right_hd, left_hd = (None, None)
+    if native is not None:
+        right_hd, left_hd = split_native(native, right_arr[y1:y2, x1:x2, 3],
+                                        left_arr[y1:y2, x1:x2, 3], mid_x - x1)
+    save_layer(out_r, Image.fromarray(right_arr), right_hd, meta[box_key])
+    save_layer(out_l, Image.fromarray(left_arr), left_hd, meta[box_key])
     return {
         "saved": [str(out_r), str(out_l)],
         "mid_x": round(mid_x, 2),
@@ -235,8 +245,9 @@ def tight_crop_save_with_variants(src_path: Path, variant_paths: dict[str, Path]
     }
 
 
-def cmd_pack_rig(task_dir: Path, rig_blueprint_path: Path) -> dict:
+def cmd_pack_rig(task_dir: Path, rig_blueprint_path: Path, *, preserve_hd: bool = False) -> dict:
     bp = json.loads(rig_blueprint_path.read_text(encoding="utf-8-sig"))
+    preserve_hd = preserve_hd or bp.get("preserve_hd") is True
     orig = Image.open(task_dir / "original_clean.png").convert("RGBA")
     W, H = orig.size
     layers_dir = task_dir / "layers"
@@ -245,6 +256,7 @@ def cmd_pack_rig(task_dir: Path, rig_blueprint_path: Path) -> dict:
     parts_dir.mkdir(parents=True, exist_ok=True)
 
     packed_parts = []
+    hd_textures = {}
     part_lookup: dict[str, dict] = {}
     for p in bp["parts"]:
         src = layers_dir / p["source_file"]
@@ -287,6 +299,24 @@ def cmd_pack_rig(task_dir: Path, rig_blueprint_path: Path) -> dict:
             "cast_shadow_on": p.get("cast_shadow_on", ""),
             "variants": crop_info["variants"],
         }
+        if preserve_hd:
+            # Keep every baseline file in place for Godot and topology generation.
+            # A variant may have a different resolution or no native crop at all.
+            for key, layer in [(None, src), *vpaths.items()]:
+                if key is not None and key not in entry["variants"]:
+                    continue
+                native = native_crop(layer, entry["bounds"])
+                if native is None:
+                    continue
+                baseline = entry["file"] if key is None else entry["variants"][key]
+                rel = "parts/hd/" + Path(baseline).name
+                (parts_dir / "hd").mkdir(exist_ok=True)
+                native.save(export_dir / rel, format="PNG")
+                hd_textures[rel] = list(native.size)
+                if key is None:
+                    entry["hd_file"] = rel
+                else:
+                    entry.setdefault("hd_variants", {})[key] = rel
         packed_parts.append(entry)
         part_lookup[p["id"]] = entry
 
@@ -319,7 +349,10 @@ def cmd_pack_rig(task_dir: Path, rig_blueprint_path: Path) -> dict:
     }
     rig_path = export_dir / "rig.json"
     rig_path.write_text(json.dumps(rig, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {"rig_json": str(rig_path), "parts_count": len(packed_parts), "anchors": rig["anchors"]}
+    result = {"rig_json": str(rig_path), "parts_count": len(packed_parts), "anchors": rig["anchors"]}
+    if preserve_hd:
+        result["hd_textures"] = hd_textures
+    return result
 
 
 def main() -> None:
@@ -336,10 +369,12 @@ def main() -> None:
     p2.add_argument("--box-key", choices=["head_box", "face_box"], required=True)
     p2.add_argument("--out", required=True)
     p2.add_argument("--split-lr", nargs=2, default=None, help="Two filenames: right_file left_file")
+    p2.add_argument("--preserve-hd", action="store_true", help="Keep real higher-density crops beside the 1x layers")
 
     p3 = sub.add_parser("pack-rig")
     p3.add_argument("--task-dir", required=True)
     p3.add_argument("--blueprint", required=True)
+    p3.add_argument("--preserve-hd", action="store_true", help="Add matched native crops as hd_file / hd_variants")
 
     args = parser.parse_args()
     if args.cmd == "crop-head":
@@ -351,9 +386,10 @@ def main() -> None:
             args.box_key,
             Path(args.out).resolve(),
             split_lr=tuple(args.split_lr) if args.split_lr else None,
+            preserve_hd=args.preserve_hd,
         )
     else:
-        res = cmd_pack_rig(Path(args.task_dir).resolve(), Path(args.blueprint).resolve())
+        res = cmd_pack_rig(Path(args.task_dir).resolve(), Path(args.blueprint).resolve(), preserve_hd=args.preserve_hd)
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
