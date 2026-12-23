@@ -10,6 +10,7 @@ import { boneShapes, canvasToScreen, centerCamera, pickBone, RigRenderer, screen
 import type { BoneShape, RigCamera } from "../engine/rigRenderer";
 import type { Affine, BonePose, Vec2 } from "../engine/rigTypes";
 import type { RigEditorProps } from "./rigEditor";
+import { useI18n } from "../i18n";
 import "./RigStage.css";
 
 type Props = RigEditorProps & { taskDir: string; active: boolean; displayedPose: RigEditorProps["pose"] };
@@ -30,10 +31,25 @@ function handleAt(shapes: BoneShape[], point: Vec2, selected: string) {
   }
 }
 
-const backdropNames = { gray: "深灰", checker: "透明棋盘", night: "废土暗夜" };
-const overlayNames = { bones: "骨骼", onion: "洋葱皮", ground: "地面阴影", helpers: "辅助骨" };
+type BackdropKey = "gray" | "checker" | "night";
+type OverlayKey = "bones" | "onion" | "ground" | "helpers";
 
 export function RigStage(props: Props) {
+  const { locale, t, engineText } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const backdropNames: Record<BackdropKey, string> = {
+    gray: t("Dark Gray", "深灰"),
+    checker: t("Checkerboard", "透明棋盘"),
+    night: t("Wasteland Night", "废土暗夜"),
+  };
+  const overlayNames: Record<OverlayKey, string> = {
+    bones: t("Bones", "骨骼"),
+    onion: t("Onion Skin", "洋葱皮"),
+    ground: t("Ground Shadow", "地面阴影"),
+    helpers: t("Helper Bones", "辅助骨"),
+  };
+
   const { project, clip, pose, time, bone, mode, tool, active } = props;
   const setup = mode === "setup";
   const container = useRef<HTMLDivElement>(null), surface = useRef<HTMLCanvasElement>(null);
@@ -56,7 +72,8 @@ export function RigStage(props: Props) {
           setFallback("");
         } catch(e) {
           part.mesh=makeRigMesh(part);
-          setFallback(part.id+" 使用规则网格 · "+(e instanceof Error?e.message:String(e)));
+          const msg = engineText(e instanceof Error ? e.message : String(e));
+          setFallback(part.id + t(" fell back to regular grid · ", " 使用规则网格 · ") + msg);
         }
       }
       paintWeightStroke({mesh:part.mesh,locked:false},bone.id,...from,...to,radius,.35,paintMode);
@@ -67,7 +84,7 @@ export function RigStage(props: Props) {
   const [camera, setCamera] = useState<RigCamera>({ x: 0, y: 0, zoom: 1 });
   const [density, setDensity] = useState(window.devicePixelRatio);
   const [overlays, setOverlays] = useState({ bones: true, onion: false, ground: true, helpers: false });
-  const [backdrop, setBackdrop] = useState<keyof typeof backdropNames>("gray");
+  const [backdrop, setBackdrop] = useState<BackdropKey>("gray");
   const [images, setImages] = useState(new Map<string, HTMLImageElement>());
   const [fallback,setFallback]=useState("");
   const [textureMessage, setTextureMessage] = useState("");
@@ -76,7 +93,7 @@ export function RigStage(props: Props) {
     let current = true;
     const paths: string[] = JSON.parse(files);
     const textures = new Map<string, HTMLImageElement>(), missing: string[] = [];
-    setTextureMessage("正在加载部件…");
+    setTextureMessage(localeRef.current === "zh-CN" ? "正在加载部件…" : "Loading parts…");
     Promise.all(paths.map(file => new Promise<void>(resolve => {
       const image = new Image();
       image.onload = () => { textures.set(file, image); resolve(); };
@@ -84,7 +101,10 @@ export function RigStage(props: Props) {
       image.src = "/files/" + encodeURIComponent(props.taskDir) + "/export/" + file.split("/").map(encodeURIComponent).join("/");
     }))).then(() => {
       if (!current) return;
-      setImages(textures); setTextureMessage(missing.length ? "部件读取失败 · " + missing.join("、") : "");
+      setImages(textures);
+      setTextureMessage(missing.length
+        ? (localeRef.current === "zh-CN" ? "部件读取失败 · " + missing.join("、") : "Failed to load parts · " + missing.join(", "))
+        : "");
     });
     return () => { current = false; };
   }, [files, props.taskDir]);
@@ -230,16 +250,16 @@ export function RigStage(props: Props) {
     following.current = fit; setCamera(centerCamera(project.canvas_size, viewport, fit));
   }
 
-  return <section className="center rig-stage-panel" aria-label="骨骼舞台">
+  return <section className="center rig-stage-panel" aria-label={t("Rig stage", "骨骼舞台")}>
     <div className="stage-tools">
-      <div className="tools">{setup ? <><button aria-pressed={!painting} onClick={()=>setPainting(false)}>调整骨柄</button><button aria-pressed={painting} onClick={()=>setPainting(true)}>刷权重</button>
-        <button disabled={props.busy} onClick={()=>openMesh(true)}>网格与权重</button></> : <>
-        <button aria-pressed={tool === "rotation"} onClick={() => props.setTool("rotation")}>旋转 (R)</button>
-        <button aria-pressed={tool === "stretch"} onClick={props.toggleStretch}>骨骼拉伸</button>
-        <button aria-pressed={tool === "position"} onClick={() => props.setTool("position")}>位移 (G)</button>
+      <div className="tools">{setup ? <><button aria-pressed={!painting} onClick={()=>setPainting(false)}>{t("Edit Bones", "调整骨柄")}</button><button aria-pressed={painting} onClick={()=>setPainting(true)}>{t("Paint Weights", "刷权重")}</button>
+        <button disabled={props.busy} onClick={()=>openMesh(true)}>{t("Mesh & Weights", "网格与权重")}</button></> : <>
+        <button aria-pressed={tool === "rotation"} onClick={() => props.setTool("rotation")}>{t("Rotate (R)", "旋转 (R)")}</button>
+        <button aria-pressed={tool === "stretch"} onClick={props.toggleStretch}>{t("Bone Stretch", "骨骼拉伸")}</button>
+        <button aria-pressed={tool === "position"} onClick={() => props.setTool("position")}>{t("Move (G)", "位移 (G)")}</button>
       </>}</div>
       <div className="tools"><output>{Math.round(camera.zoom * 100)}%</output>
-        <button onClick={() => center(true)}>适配</button><button onClick={() => center(false)} title="原始像素比例">重置</button></div>
+        <button onClick={() => center(true)}>{t("Fit", "适配")}</button><button onClick={() => center(false)} title={t("100% native pixel scale", "原始像素比例")}>{t("Reset", "重置")}</button></div>
     </div>
     {meshOpen && <MeshWorkshop project={project} taskDir={props.taskDir} targets={rigTargets(project)}
       guides={project.bones.map(b=>({id:b.id,parent:b.parent,head:b.pivot_canvas,tail:b.tip_canvas}))}
@@ -248,24 +268,28 @@ export function RigStage(props: Props) {
         props.edit(draft=>{draft.parts.find(p=>p.id===id)!.mesh=mesh;});
         setFallback("");setPartId(id);props.selectBone(binding);setPainting(true);openMesh(false);
       }}/>}
-    {setup && painting && <div className="stage-tools"><label>部件 <select value={partId} onChange={e=>setPartId(e.target.value)}>{project.parts.map(p=><option key={p.id}>{p.id}</option>)}</select></label>
-      <label>骨骼 <select value={bone.id} onChange={e=>props.selectBone(e.target.value)}>{project.bones.map(b=><option key={b.id}>{b.id}</option>)}</select></label>
+    {setup && painting && <div className="stage-tools"><label>{t("Part", "部件")} <select value={partId} onChange={e=>setPartId(e.target.value)}>{project.parts.map(p=><option key={p.id}>{p.id}</option>)}</select></label>
+      <label>{t("Bone", "骨骼")} <select value={bone.id} onChange={e=>props.selectBone(e.target.value)}>{project.bones.map(b=><option key={b.id}>{b.id}</option>)}</select></label>
       <WeightLockButton mesh={paintPart?.mesh} boneId={bone.id} disabled={props.busy || !paintPart?.visible || paintPart.locked}
         change={mutate=>props.edit(draft=>mutate(draft.parts.find(p=>p.id===partId)!.mesh!))}/>
-      <select aria-label="笔刷模式" value={paintMode} onChange={e=>setPaintMode(e.target.value as PaintMode)}><option value="add">增加</option><option value="sub">减少</option><option value="smooth">平滑</option></select>
-      <label>半径 {radius}px <input type="range" min="8" max="160" value={radius} onChange={e=>setRadius(+e.target.value)}/></label></div>}
-    <div ref={container} tabIndex={0} aria-label="舞台视图" className={"stage rig-viewport " + backdrop} onPointerDown={pointerDown} onPointerMove={pointerMove}
+      <select aria-label={t("Brush mode", "笔刷模式")} value={paintMode} onChange={e=>setPaintMode(e.target.value as PaintMode)}>
+        <option value="add">{t("Add", "增加")}</option>
+        <option value="sub">{t("Subtract", "减少")}</option>
+        <option value="smooth">{t("Smooth", "平滑")}</option>
+      </select>
+      <label>{t("Radius", "半径")} {radius}px <input type="range" min="8" max="160" value={radius} onChange={e=>setRadius(+e.target.value)}/></label></div>}
+    <div ref={container} tabIndex={0} aria-label={t("Stage viewport", "舞台视图")} className={"stage rig-viewport " + backdrop} onPointerDown={pointerDown} onPointerMove={pointerMove}
       onContextMenu={e => e.preventDefault()} onLostPointerCapture={e => { if (gesture.current?.pointer === e.pointerId) gesture.current = null; }}>
-      <canvas ref={surface} aria-label="二维骨骼动画预览"/>
+      <canvas ref={surface} aria-label={t("2D skeletal animation preview", "二维骨骼动画预览")}/>
       {textureMessage && <div className="rig-texture-status" role="status">{textureMessage}</div>}
       {setup && painting && !textureMessage && fallback && paintPart?.mesh && fallback.startsWith(partId+" ") &&
         <div className="rig-texture-status" role="status">{fallback}</div>}
     </div>
     <div className="overlay-tools">
-      {(Object.keys(overlayNames) as (keyof typeof overlayNames)[]).map(k => <button key={k} disabled={k === "onion" && setup}
+      {(Object.keys(overlayNames) as OverlayKey[]).map(k => <button key={k} disabled={k === "onion" && setup}
         aria-pressed={overlays[k]} onClick={() => setOverlays(o => ({ ...o, [k]: !o[k] }))}>{overlayNames[k]}</button>)}
-      <select aria-label="舞台背景" value={backdrop} onChange={e => setBackdrop(e.target.value as keyof typeof backdropNames)}>
-        {Object.entries(backdropNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      <select aria-label={t("Stage backdrop", "舞台背景")} value={backdrop} onChange={e => setBackdrop(e.target.value as BackdropKey)}>
+        {(Object.entries(backdropNames) as [BackdropKey, string][]).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select>
     </div>
   </section>;

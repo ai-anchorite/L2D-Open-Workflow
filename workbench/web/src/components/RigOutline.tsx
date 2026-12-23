@@ -2,6 +2,7 @@ import { useState } from "react";
 import { addChildRigBone, deleteCustomRigBone } from "../engine/rigKinematics";
 import type { RigBone, RigPart, RigProject } from "../engine/rigTypes";
 import type { RigEditorProps } from "./rigEditor";
+import { useI18n } from "../i18n";
 import "./RigControls.css";
 
 function frontToBack(parts: RigPart[]) {
@@ -20,6 +21,7 @@ function moveLayer(project: RigProject, id: string, direction: number) {
 }
 
 export function RigOutline({ project, bone, mode, edit, selectBone }: RigEditorProps) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"bones" | "parts">("bones");
   const [partId, setPartId] = useState("");
   const parts = frontToBack(project.parts);
@@ -33,7 +35,7 @@ export function RigOutline({ project, bone, mode, edit, selectBone }: RigEditorP
     return children.get(parent)?.map(item => <div key={item.id}>
       <button type="button" className="rig-tree-node" aria-pressed={bone.id === item.id}
         style={{paddingLeft: 10 + depth * 12}} onClick={() => selectBone(item.id)}>
-        <i aria-hidden="true">◇</i><span>{item.id}</span>{item.helper && <small>辅助</small>}
+        <i aria-hidden="true">◇</i><span>{item.id}</span>{item.helper && <small>{t("helper", "辅助")}</small>}
       </button>
       {nodes(item.id, depth + 1)}
     </div>);
@@ -46,35 +48,35 @@ export function RigOutline({ project, bone, mode, edit, selectBone }: RigEditorP
     edit(draft => { id = addChildRigBone(draft, bone.id); });
     if (id) selectBone(id);
   }
-  return <aside className="rig-side rig-outline" aria-label="骨架大纲">
-    <h2>骨架大纲</h2>
+  return <aside className="rig-side rig-outline" aria-label={t("Skeleton outline", "骨架大纲")}>
+    <h2>{t("Rig Outline", "骨架大纲")}</h2>
     <div className="tabs">
-      <button aria-pressed={tab === "bones"} onClick={() => setTab("bones")}>骨骼 · {project.bones.length}</button>
-      <button aria-pressed={tab === "parts"} onClick={() => setTab("parts")}>图层 · {parts.length}</button>
+      <button aria-pressed={tab === "bones"} onClick={() => setTab("bones")}>{t("Bones", "骨骼")} · {project.bones.length}</button>
+      <button aria-pressed={tab === "parts"} onClick={() => setTab("parts")}>{t("Layers", "图层")} · {parts.length}</button>
     </div>
     {tab === "bones" ? <>
       <div className="rig-side-scroll">{nodes("", 0)}</div>
       {mode === "setup" && <div className="rig-actions">
-        <button onClick={add}>＋ 子骨骼</button>
+        <button onClick={add}>{t("+ Child Bone", "＋ 子骨骼")}</button>
         <button disabled={!bone.custom} onClick={() => {
           edit(draft => { deleteCustomRigBone(draft, bone.id); }); selectBone(bone.parent);
-        }}>删除自定义骨</button>
+        }}>{t("Delete Custom Bone", "删除自定义骨")}</button>
       </div>}
     </> : <>
       <div className="rig-side-scroll">{parts.map(item => <div className="rig-layer-row" key={item.id} data-picked={part?.id === item.id}>
-        <button aria-label={(item.visible ? "隐藏 " : "显示 ") + item.id} aria-pressed={item.visible}
-          disabled={item.locked} onClick={() => changePart(item.id, p => { p.visible = !p.visible; })}>{item.visible ? "显" : "隐"}</button>
+        <button aria-label={(item.visible ? t("Hide ", "隐藏 ") : t("Show ", "显示 ")) + item.id} aria-pressed={item.visible}
+          disabled={item.locked} onClick={() => changePart(item.id, p => { p.visible = !p.visible; })}>{item.visible ? t("On", "显") : t("Off", "隐")}</button>
         <button className="rig-layer-name" title={item.id} onClick={() => { setPartId(item.id); selectBone(item.bone_id); }}>{item.id}</button>
-        <button aria-label={(item.locked ? "解锁 " : "锁定 ") + item.id} aria-pressed={item.locked}
-          onClick={() => changePart(item.id, p => { p.locked = !p.locked; })}>{item.locked ? "锁" : "开"}</button>
+        <button aria-label={(item.locked ? t("Unlock ", "解锁 ") : t("Lock ", "锁定 ")) + item.id} aria-pressed={item.locked}
+          onClick={() => changePart(item.id, p => { p.locked = !p.locked; })}>{item.locked ? t("Lk", "锁") : t("Op", "开")}</button>
       </div>)}</div>
-      {part && <div className="rig-layer-binding"><label>{part.mesh?"主骨骼":"绑定骨骼"}<select value={part.bone_id} disabled={part.locked || mode !== "setup"}
+      {part && <div className="rig-layer-binding"><label>{part.mesh ? t("Primary Bone", "主骨骼") : t("Bound Bone", "绑定骨骼")}<select value={part.bone_id} disabled={part.locked || mode !== "setup"}
         onChange={e => { const id = e.target.value; changePart(part.id, p => { p.bone_id = id; }); selectBone(id); }}>
         {project.bones.map(b => <option key={b.id}>{b.id}</option>)}</select></label>
-        {part.mesh && <small>已有网格，修改主骨不会改写顶点权重。</small>}
-        <div className="rig-actions"><small>层级 {part.z_index}</small>{[-1, 1].map(dir => {
+        {part.mesh && <small>{t("Part has a mesh; changing primary bone does not rewrite vertex weights.", "已有网格，修改主骨不会改写顶点权重。")}</small>}
+        <div className="rig-actions"><small>{t("Z-Order", "层级")} {part.z_index}</small>{[-1, 1].map(dir => {
           const target = parts[parts.indexOf(part) + dir];
-          return <button key={dir} aria-label={dir < 0 ? "提高层级" : "降低层级"} disabled={part.locked || !target || target.locked}
+          return <button key={dir} aria-label={dir < 0 ? t("Bring forward", "提高层级") : t("Send backward", "降低层级")} disabled={part.locked || !target || target.locked}
             onClick={() => edit(draft => moveLayer(draft, part.id, dir))}>{dir < 0 ? "▲" : "▼"}</button>;
         })}</div>
       </div>}
