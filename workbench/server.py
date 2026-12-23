@@ -25,6 +25,18 @@ from core.rig_io import SCHEMA, atomic_bytes, read_json, write_json
 from core.rig_project_builder import build_rig_project, finite, validate_rig_project
 from workbench.library_store import LibraryStore
 
+
+def _task_import():
+    # Keep server.py importable with stdlib only for prebuilt release checks.
+    try:
+        from core import task_import
+    except ImportError as exc:
+        raise ValueError(
+            "Asset import requires image processing packages. "
+            "Run uv pip install -r requirements.txt and restart."
+        ) from exc
+    return task_import
+
 ORIGINS = {"http://127.0.0.1:5173", "http://localhost:5173"}
 
 
@@ -373,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         if self.headers.get("Origin") in ORIGINS:
             self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
-            self.send_header("Access-Control-Allow-Methods", "GET, PATCH, PUT, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, PATCH, PUT, POST, DELETE, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Vary", "Origin")
         super().end_headers()
@@ -420,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self):
         length = int(self.headers.get("Content-Length", 0))
-        if not 0 < length <= 64*1024*1024:
+        if not 0 < length <= 128*1024*1024:
             raise ValueError("Invalid JSON body length")
         return json.loads(self.rfile.read(length).decode("utf-8-sig"))
 
@@ -445,8 +457,35 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(dict(ok=True, root=str(store.root), version="1.0"))
                 if pieces == ["api", "library"] and method == "GET":
                     return self.respond(store.scan())
+                if pieces == ["api", "tasks"] and method == "POST":
+                    ti = _task_import()
+                    payload = self.body()
+                    task = ti.create_task(
+                        store.root,
+                        recipe=str(payload.get("recipe", "")),
+                        title=str(payload.get("title", "")),
+                        asset_id=str(payload.get("asset_id", "")),
+                        master_b64=payload.get("master_b64"),
+                        master_filename=str(payload.get("master_filename", "master.png")),
+                        psd_b64=payload.get("psd_b64"),
+                        layers=payload.get("layers"),
+                    )
+                    asset = store.asset(task.name)
+                    return self.respond({"ok": True, "asset": asset, "setup": ti.get_task_setup(task)}, 201)
                 if pieces[:2] == ["api", "library"] and len(pieces) == 3 and method == "PATCH":
                     return self.respond(store.patch(pieces[2], self.body()))
+                if pieces[:2] == ["api", "library"] and len(pieces) == 3 and method == "DELETE":
+                    _task_import().delete_task(store.root, pieces[2])
+                    store.scan()
+                    return self.respond({"ok": True, "deleted": pieces[2]})
+                if pieces[:2] == ["api", "asset"] and len(pieces) == 5 and pieces[3] == "layers" and method == "DELETE":
+                    asset = store.asset(pieces[2])
+                    task = safe_path(store.root, "tasks", asset["task_dir"])
+                    target = safe_path(task, "layers", pieces[4])
+                    if not target.is_file():
+                        raise FileNotFoundError("Layer not found")
+                    target.unlink()
+                    return self.respond({"ok": True, "setup": _task_import().get_task_setup(task)})
                 if pieces[:2] == ["api", "asset"] and len(pieces) == 4:
                     if pieces[-1] == "preview-mesh":
                         if method != "POST":
@@ -465,6 +504,30 @@ class Handler(BaseHTTPRequestHandler):
                     asset = store.asset(pieces[2])
                     task = safe_path(store.root, "tasks", asset["task_dir"])
                     action = pieces[-1]
+                    if action == "setup" and method == "GET":
+                        return self.respond(_task_import().get_task_setup(task))
+                    if action == "layers" and method == "POST":
+                        ti = _task_import()
+                        payload = self.body()
+                        setup = ti.upload_task_layers(
+                            task,
+                            layers=payload.get("layers"),
+                            master_b64=payload.get("master_b64"),
+                            master_filename=str(payload.get("master_filename", "master.png")),
+                            psd_b64=payload.get("psd_b64"),
+                            replace=bool(payload.get("replace", False)),
+                        )
+                        return self.respond({"ok": True, "asset": store.asset(pieces[2]), "setup": setup})
+                    if action == "build" and method == "POST":
+                        ti = _task_import()
+                        payload = self.body() if int(self.headers.get("Content-Length", 0)) > 0 else {}
+                        result = ti.build_task(
+                            task,
+                            blueprint=payload.get("blueprint"),
+                            validate_rig=validate_rig,
+                            validate_scene_config=validate_scene_config,
+                        )
+                        return self.respond({**result, "asset": store.asset(pieces[2]), "setup": ti.get_task_setup(task)})
                     if action == "rig-info" and method == "GET":
                         return self.respond(asset)
                     if action == "run-qa" and method == "POST":
@@ -569,7 +632,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as exc:
             self.respond({"error": str(exc)}, 500)
 
-    do_GET = do_PATCH = do_PUT = do_POST = handle_method
+    do_GET = do_PATCH = do_PUT = do_POST = do_DELETE = handle_method
 
 
 class WorkbenchServer(ThreadingHTTPServer):
