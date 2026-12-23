@@ -9,6 +9,63 @@ export class ApiError extends Error {
   }
 }
 
+export interface TaskLayerInfo {
+  file: string;
+  url: string;
+  width: number;
+  height: number;
+  bbox: [number, number, number, number] | null;
+  non_empty: boolean;
+}
+
+export interface PortraitBlueprintPart {
+  id: string;
+  source_file: string;
+  z_index: number;
+  group: string;
+  parent: string;
+  mesh: [number, number];
+  clip_children?: boolean;
+  clip_to?: string;
+  pivot_mode?: string;
+  variants?: Record<string, string>;
+}
+
+export interface PortraitBlueprint {
+  character_id: string;
+  label?: string;
+  parts: PortraitBlueprintPart[];
+}
+
+export interface RigBlueprint {
+  asset_id: string;
+  parts: { id: string; bone_id: string; source_file: string; z_index: number }[];
+  bones: { id: string; parent?: string; part_id?: string }[];
+}
+
+export interface TaskSetup {
+  id: string;
+  recipe: "recipe_a" | "recipe_b" | "recipe_c";
+  title: string;
+  canvas: [number, number];
+  master_url: string | null;
+  layers: TaskLayerInfo[];
+  blueprint: PortraitBlueprint | RigBlueprint | CutsceneConfig | null;
+  suggested_blueprint: PortraitBlueprint | RigBlueprint | CutsceneConfig;
+  ready: boolean;
+  issues: string[];
+}
+
+export interface CreateTaskPayload {
+  recipe: "recipe_a" | "recipe_b" | "recipe_c";
+  title?: string;
+  asset_id?: string;
+  master_b64?: string;
+  master_filename?: string;
+  psd_b64?: string;
+  layers?: { filename: string; data_b64: string }[];
+}
+
 async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
@@ -40,6 +97,19 @@ export const api = {
   },
   health: () => request<{ ok: true; root: string; version: "1.0" }>("/api/health"),
   library: () => request<LibraryCatalog>("/api/library"),
+  createTask: (payload: CreateTaskPayload) =>
+    request<{ ok: true; asset: Asset; setup: TaskSetup }>("/api/tasks", "POST", payload),
+  deleteTask: (id: string) =>
+    request<{ ok: true; deleted: string }>(`/api/library/${encodeURIComponent(id)}`, "DELETE"),
+  getTaskSetup: (id: string) => request<TaskSetup>(assetRoute(id, "setup")),
+  uploadTaskLayers: (
+    id: string,
+    payload: { layers?: { filename: string; data_b64: string }[]; master_b64?: string; master_filename?: string; psd_b64?: string; replace?: boolean }
+  ) => request<{ ok: true; asset: Asset; setup: TaskSetup }>(assetRoute(id, "layers"), "POST", payload),
+  deleteTaskLayer: (id: string, filename: string) =>
+    request<{ ok: true; setup: TaskSetup }>(`/api/asset/${encodeURIComponent(id)}/layers/${encodeURIComponent(filename)}`, "DELETE"),
+  buildTask: (id: string, blueprint?: PortraitBlueprint | RigBlueprint | CutsceneConfig) =>
+    request<{ ok: true; asset: Asset; setup: TaskSetup }>(assetRoute(id, "build"), "POST", blueprint ? { blueprint } : {}),
   patchLibrary: (id: string, edits: MetadataPatch) =>
     request<Asset>(`/api/library/${encodeURIComponent(id)}`, "PATCH", edits),
   getMeshRig: (id: string) => request<MeshRig>(assetRoute(id, "mesh-rig")),

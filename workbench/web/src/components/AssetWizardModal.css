@@ -1,0 +1,247 @@
+.wizard-dialog {
+  width: min(1080px, 95vw);
+  max-width: 95vw;
+  max-height: 92dvh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.wizard-dialog:not([open]) { display: none; }
+.wizard-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell);
+}
+.wizard-header h2 { font-size: 17px; }
+.wizard-header .wizard-sub { margin-right: auto; font-size: 12px; color: var(--muted); }
+.wizard-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+}
+.wizard-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--shell);
+}
+.wizard-footer .wizard-status { margin-right: auto; font-size: 12px; color: var(--muted); }
+.wizard-footer .wizard-status.warn { color: var(--warn); }
+
+.recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.recipe-card {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.recipe-card strong { font-size: 14px; color: var(--text); }
+.recipe-card small { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.recipe-card[aria-pressed="true"] {
+  border-color: var(--amber);
+  background: #2b2316;
+}
+.recipe-card[aria-pressed="true"] strong { color: var(--amber); }
+
+.wizard-form-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.wizard-form-row label { display: grid; gap: 5px; font-size: 13px; }
+
+.drop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.drop-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px dashed #3e506b;
+  border-radius: 6px;
+  background: #131924;
+  transition: border-color 120ms, background-color 120ms;
+}
+.drop-box.active {
+  border-color: var(--amber);
+  background: #231d14;
+}
+.drop-box strong { font-size: 13px; color: var(--text); }
+.drop-box small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.drop-box input[type="file"] { font-size: 12px; padding: 4px; }
+.drop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--pass);
+  font-family: var(--mono);
+  word-break: break-all;
+}
+
+.mapper-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.95fr) minmax(0, 1.55fr);
+  gap: 16px;
+  min-height: 440px;
+}
+.mapper-preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mapper-stage {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  max-height: 54dvh;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0d121a;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.mapper-stage.checker {
+  background-image:
+    linear-gradient(45deg, #1b2330 25%, transparent 25%),
+    linear-gradient(-45deg, #1b2330 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1b2330 75%),
+    linear-gradient(-45deg, transparent 75%, #1b2330 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+.mapper-stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.mapper-stack img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.mapper-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mapper-toolbar label.upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 10px;
+  min-height: 30px;
+  font-size: 12px;
+  color: var(--text);
+}
+.mapper-toolbar label.upload-btn:hover { background: #202c3d; border-color: #50627b; }
+.mapper-toolbar label.upload-btn input { display: none; }
+
+.mapper-table-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.mapper-list {
+  display: grid;
+  gap: 6px;
+  max-height: 52dvh;
+  overflow: auto;
+  padding-right: 4px;
+}
+.mapper-row {
+  display: grid;
+  grid-template-columns: 44px minmax(110px, 1.2fr) minmax(90px, 1fr) auto auto auto;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--card);
+  font-size: 12px;
+}
+.mapper-row.scene-row {
+  grid-template-columns: 44px minmax(120px, 1.3fr) 90px 72px auto;
+}
+.mapper-row.rig-row {
+  grid-template-columns: 44px minmax(100px, 1fr) minmax(100px, 1fr) minmax(100px, 1fr) auto;
+}
+.mapper-thumb {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  background: #0d121a;
+  border-radius: 3px;
+  border: 1px solid #243044;
+}
+.mapper-row input,
+.mapper-row select {
+  font-size: 12px;
+  padding: 4px 6px;
+  min-height: 26px;
+  width: 100%;
+}
+.mapper-file-sub {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mapper-row-btns {
+  display: flex;
+  gap: 3px;
+}
+.mapper-row-btns button {
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.wizard-issues {
+  padding: 8px 12px;
+  border-radius: 5px;
+  border: 1px solid #6b3038;
+  background: #271519;
+  color: #fca5a5;
+  font-size: 12px;
+}
+
+@media (max-width: 820px) {
+  .recipe-grid,
+  .drop-grid,
+  .mapper-layout,
+  .wizard-form-row {
+    grid-template-columns: 1fr;
+  }
+}

@@ -43,6 +43,10 @@ h3 {font-size:14px;margin:19px 0 10px}
 .local:before,.badge:before {content:"";display:inline-block;width:6px;height:6px;margin-right:7px;background:currentColor;border-radius:50%}
 .library {flex:1;min-height:0;overflow:auto;padding:22px clamp(14px,3vw,48px) 28px}
 .lib-head {gap:14px;margin-bottom:14px}
+.lib-head .primary {margin-left:auto}
+.inspector-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+button.danger {color:var(--warn);border-color:#5b2b33}
+button.danger:hover {background:#33191e;border-color:var(--warn)}
 .filters {flex-wrap:wrap;margin-bottom:16px}
 .filters input {width:min(320px,100%)}
 .lib-grid {display:grid;grid-template-columns:minmax(225px,.7fr) minmax(0,2fr);gap:18px;align-items:start}
