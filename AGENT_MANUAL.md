@@ -1,5 +1,7 @@
 # Agent 制作手册
 
+简体中文 · [English](AGENT_MANUAL.en.md)
+
 先与使用者确定母图版本、动作或镜头目标。建立独立任务目录，保存批准的母图为 original_clean.png 。对齐、质检和回贴均使用这张图的像素坐标。下列命令均从仓库根目录执行。新任务先运行 core/init_task.py，参数为 --input 原图路径、--asset-id 英文标识、--recipe recipe_a、recipe_b 或 recipe_c。命令返回新目录。
 
 ## 生成和拆图

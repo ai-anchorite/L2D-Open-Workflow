@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-Animate a portrait, rig a cutout character, paint weights, or move a camera through a layered scene in your browser. The Whale Girl, goblin, and seaside castle examples come with editable project files. The interface is in Chinese. The steps below include the labels you will see on screen.
+Animate a portrait, rig a cutout character, paint weights, or move a camera through a layered scene in your browser. The Whale Girl, goblin, and seaside castle examples come with editable project files. The web interface is bilingual (English by default, with an **EN / 中文** switcher in the top bar).
 
 ## Quick start on Windows
 
@@ -62,7 +62,7 @@ Scrub the castle timeline and compare the movement of the near curtains, window 
 
 ## Authoring and development
 
-- Start with the [agent manual](AGENT_MANUAL.md) and the [portrait workflow](RECIPE_A_WORKFLOW.md), both in Chinese. Saving writes to the local task. Copy the task directory before rebuilding an example if you want to keep your edits.
+- Start with the [Agent Authoring Manual](AGENT_MANUAL.en.md) ([中文](AGENT_MANUAL.md)) and the [Portrait Workflow](RECIPE_A_WORKFLOW.en.md) ([中文](RECIPE_A_WORKFLOW.md)). Saving writes to the local task. Copy the task directory before rebuilding an example if you want to keep your edits.
 - Video export requires FFmpeg on your PATH. For bone scene and frame export, set `L2D_GODOT_CONSOLE` to your Godot 4.7 executable or make `godot` available on PATH.
 - For frontend development, keep the backend on port 8790. In another terminal, run `npm --prefix workbench/web run dev` and open the [development server](http://127.0.0.1:5173). Run `npm --prefix workbench/web test` for the frontend tests.
 
