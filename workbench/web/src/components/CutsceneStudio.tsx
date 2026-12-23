@@ -7,6 +7,7 @@ import { CAMERA_PRESETS, clamp, evaluateCamera, upsertCameraKeyframe, moveCamera
 import { CutsceneRenderer } from "../engine/cutsceneRenderer";
 import { LayerActorPanel, CutsceneInspector } from "./CutsceneControls";
 import { CutsceneExport } from "./CutsceneExport";
+import { CAMERA_PRESET_LABELS, localizeEngineText, useI18n } from "../i18n";
 import "./CutsceneStudio.css";
 
 type Draft = { cfg: CutsceneConfig; saved: CutsceneConfig; past: CutsceneConfig[]; future: CutsceneConfig[] };
@@ -14,6 +15,7 @@ export type CutsceneDrafts = Map<string, Draft>;
 type Props = { asset: Asset; assets: Asset[]; select: (id: string) => void; drafts: CutsceneDrafts; notify: (s: string) => void };
 
 export function CutsceneStudio(props: Props) {
+  const { t } = useI18n();
   const { asset, drafts } = props;
   const [initial, setInitial] = useState(drafts.get(asset.id)), [error, setError] = useState(""), [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -23,11 +25,15 @@ export function CutsceneStudio(props: Props) {
       .catch(e => { if (current) setError(String(e)); });
     return () => { current = false; };
   }, [asset.id, initial, retry]);
-  return initial ? <Editor {...props} initial={initial} /> : <div className="empty">{error || "正在读取过场配置…"}
-    {error && <button onClick={() => { setError(""); setRetry(retry + 1); }}>重试</button>}</div>;
+  return initial ? <Editor {...props} initial={initial} /> : <div className="empty">{error || t("Loading scene configuration…", "正在读取过场配置…")}
+    {error && <button onClick={() => { setError(""); setRetry(retry + 1); }}>{t("Retry", "重试")}</button>}</div>;
 }
 
 function Editor({ asset, assets, select, drafts, notify, initial }: Props & { initial: Draft }) {
+  const { locale, t, sample } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const presetLabels = CAMERA_PRESET_LABELS[locale];
   const [draft, setDraft] = useState(initial), { cfg } = draft;
   const now = useRef(0), [time, setTime] = useState(0), [playing, play] = useState(true);
   const [index, setIndex] = useState(0), [parallax, setParallax] = useState(false), [anchor, setAnchor] = useState(false), [safe, setSafe] = useState(false);
@@ -45,9 +51,10 @@ function Editor({ asset, assets, select, drafts, notify, initial }: Props & { in
     let engine: CutsceneRenderer;
     try {
       engine = new CutsceneRenderer(canvas, initial.cfg, asset.task_dir, assets.filter(a => a.category === "portrait"),
-        (g, d, actions) => { setGroups(g); setDefaults(d); setSequence(actions); }, notify);
+        (g, d, actions) => { setGroups(g); setDefaults(d); setSequence(actions); },
+        msg => notify(localizeEngineText(msg, localeRef.current)));
       renderer.current = engine;
-    } catch (e) { notify(String(e)); canvas.remove(); return; }
+    } catch (e) { notify(localizeEngineText(String(e), localeRef.current)); canvas.remove(); return; }
     let raf = 0, last = 0, published = 0;
     function tick(n: number) {
       const { cfg, playing, parallax, exporting } = live.current, dt = last ? (n - last) / 1000 : 0; last = n;
@@ -62,7 +69,7 @@ function Editor({ asset, assets, select, drafts, notify, initial }: Props & { in
     raf = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(raf); renderer.current = null; engine.dispose(); canvas.remove(); };
   }, [asset.id, asset.task_dir, assets, initial.cfg, notify]);
-  function seek(t: number) { now.current = clamp(t, 0, cfg.duration); setTime(now.current); play(false); }
+  function seek(tSec: number) { now.current = clamp(tSec, 0, cfg.duration); setTime(now.current); play(false); }
   function edit(p: Partial<CutsceneConfig>) {
     const start = groupEdit.current ? groupStart.current : null;
     setDraft(d => {
@@ -75,16 +82,16 @@ function Editor({ asset, assets, select, drafts, notify, initial }: Props & { in
   async function save() {
     if (saving) return;
     setSaving(true);
-    try { await api.putSceneConfig(asset.id, cfg); setDraft(d => ({ ...d, saved: cfg })); notify("过场场景已保存"); }
+    try { await api.putSceneConfig(asset.id, cfg); setDraft(d => ({ ...d, saved: cfg })); notify(t("Scene saved", "过场场景已保存")); }
     catch (e) { notify(String(e)); } finally { setSaving(false); }
   }
   const frames = cfg.camera_keyframes ?? [], activeFrame = frames.findIndex(f => Math.abs(f.t - time) <= .02);
   function keyframe() {
-    const t = now.current; seek(t);
+    const tSec = now.current; seek(tSec);
     edit({
       camera_mode: "keyframes", camera_keyframes: upsertCameraKeyframe(frames, {
-        ...evaluateCamera(cfg, t), t, ease:
-          frames.find(f => Math.abs(f.t - t) <= .02)?.ease ?? "smooth"
+        ...evaluateCamera(cfg, tSec), t: tSec, ease:
+          frames.find(f => Math.abs(f.t - tSec) <= .02)?.ease ?? "smooth"
       }, cfg.duration)
     });
   }
@@ -113,36 +120,41 @@ function Editor({ asset, assets, select, drafts, notify, initial }: Props & { in
   }
   const rail = useRef<HTMLDivElement>(null);
   const railTime = (x: number) => { const r = rail.current!.getBoundingClientRect(); return clamp((x - r.left) / r.width, 0, 1) * cfg.duration; };
+  const activeLayer = cfg.layers[index];
   return <main className="cs" onPointerDownCapture={() => { groupEdit.current = true; groupStart.current = cfg; }}>
-    <header className="cs-head"><h1>过场演出</h1><select aria-label="过场资产" disabled={saving} value={asset.id} onChange={e => select(e.target.value)}>
-      {assets.filter(a => a.category === "cutscene").map(a => <option key={a.id} value={a.id}>{a.title}</option>)}</select>
-      <small>{draft.saved === cfg ? "已保存" : "有未保存编辑"}</small><div className="cs-row"><button disabled={!draft.past.length} onClick={undo}>撤销</button>
-        <button disabled={!draft.future.length} onClick={redo}>重做</button><button disabled={saving} onClick={save}>保存场景</button>
-        <button className="primary" disabled={!ready || saving} onClick={() => setExport(true)}>导出视频 (MP4/OGV)</button></div></header>
+    <header className="cs-head"><h1>{t("Cutscene", "过场演出")}</h1><select aria-label={t("Cutscene asset", "过场资产")} disabled={saving} value={asset.id} onChange={e => select(e.target.value)}>
+      {assets.filter(a => a.category === "cutscene").map(a => <option key={a.id} value={a.id}>{sample(a.title)}</option>)}</select>
+      <small>{draft.saved === cfg ? t("Saved", "已保存") : t("Unsaved changes", "有未保存编辑")}</small><div className="cs-row"><button disabled={!draft.past.length} onClick={undo}>{t("Undo", "撤销")}</button>
+        <button disabled={!draft.future.length} onClick={redo}>{t("Redo", "重做")}</button><button disabled={saving} onClick={save}>{t("Save Scene", "保存场景")}</button>
+        <button className="primary" disabled={!ready || saving} onClick={() => setExport(true)}>{t("Export Video (MP4/OGV)", "导出视频 (MP4/OGV)")}</button></div></header>
     <div className="cs-work"><LayerActorPanel {...{ cfg, edit, index, portraits, groups, defaults, sequence }} select={setIndex} />
-      <section className="cs-center"><div className="cs-tools">{([["鼠标微视差", parallax, setParallax], ["光源锚点 ☀", anchor, setAnchor], ["安全框", safe, setSafe]] as const)
-        .map(([label, on, set]) => <button key={label} aria-pressed={on} onClick={() => set(!on)}>{label}</button>)}</div>
+      <section className="cs-center"><div className="cs-tools">{([
+        [t("Mouse Parallax", "鼠标微视差"), parallax, setParallax],
+        [t("Light Anchor ☀", "光源锚点 ☀"), anchor, setAnchor],
+        [t("Safe Frame", "安全框"), safe, setSafe],
+      ] as const)
+        .map(([label, on, set], idx) => <button key={idx} aria-pressed={on} onClick={() => set(!on)}>{label}</button>)}</div>
         <div className="cs-screen"><div className="cs-film" ref={host} onPointerMove={e => {
           if (drag.current) return; const r = e.currentTarget.getBoundingClientRect();
           mouse.current = [((e.clientX - r.left) / r.width - .5) * 16, ((e.clientY - r.top) / r.height - .5) * 9];
         }} onPointerLeave={() => { if (!drag.current) mouse.current = [0, 0]; }}>
-          {safe && <div className="cs-safe"><span>{cfg.layers[index]?.label ?? cfg.layers[index]?.file} · Z {cfg.layers[index]?.z}</span></div>}
-          {anchor && cfg.lights?.enabled && <button className="cs-sun" aria-label="拖拽恒星光源" ref={sun}
+          {safe && <div className="cs-safe"><span>{activeLayer?.label ? sample(activeLayer.label) : activeLayer?.file} · Z {activeLayer?.z}</span></div>}
+          {anchor && cfg.lights?.enabled && <button className="cs-sun" aria-label={t("Drag star light source", "拖拽恒星光源")} ref={sun}
             onPointerDown={e => { drag.current = true; play(false); e.currentTarget.setPointerCapture(e.pointerId); }}
             onPointerMove={e => { if (drag.current) placeLight(e); }} onLostPointerCapture={() => { drag.current = false; }}>☀</button>}
-        </div></div><div className="cs-presets"><small>运镜预设</small>{Object.entries(CAMERA_PRESETS).map(([k, camera]) =>
-          <button key={k} onClick={() => edit({ camera_mode: "orbit", camera })}>{k}</button>)}</div>
+        </div></div><div className="cs-presets"><small>{t("Camera Presets", "运镜预设")}</small>{Object.entries(CAMERA_PRESETS).map(([k, camera]) =>
+          <button key={k} onClick={() => edit({ camera_mode: "orbit", camera })}>{presetLabels[k] ?? k}</button>)}</div>
       </section><div onPointerDownCapture={() => { if (cfg.camera_mode === "keyframes") play(false); }} className="cs-inspector">
         <CutsceneInspector {...{ cfg, edit, index, time }} /></div></div>
-    <section className="cs-time"><div className="cs-row"><strong>镜头时间轴</strong><button onClick={() => play(!playing)}>{playing ? "暂停" : "播放"} (Space)</button>
-      <button onClick={() => seek(0)}>首帧</button><button onClick={() => seek(now.current - 1 / cfg.fps)}>上一帧</button><button onClick={() => seek(now.current + 1 / cfg.fps)}>下一帧</button>
-      <output>{time.toFixed(2)} / {cfg.duration.toFixed(2)} s</output><button onClick={keyframe}>打镜头帧 (K)</button><button disabled={activeFrame < 0}
-        onClick={() => edit({ camera_keyframes: deleteCameraKeyframe(frames, activeFrame) })}>删镜头帧</button></div>
+    <section className="cs-time"><div className="cs-row"><strong>{t("Camera Timeline", "镜头时间轴")}</strong><button onClick={() => play(!playing)}>{playing ? t("Pause", "暂停") : t("Play", "播放")} (Space)</button>
+      <button onClick={() => seek(0)}>{t("First", "首帧")}</button><button onClick={() => seek(now.current - 1 / cfg.fps)}>{t("Prev", "上一帧")}</button><button onClick={() => seek(now.current + 1 / cfg.fps)}>{t("Next", "下一帧")}</button>
+      <output>{time.toFixed(2)} / {cfg.duration.toFixed(2)} s</output><button onClick={keyframe}>{t("Key Camera (K)", "打镜头帧 (K)")}</button><button disabled={activeFrame < 0}
+        onClick={() => edit({ camera_keyframes: deleteCameraKeyframe(frames, activeFrame) })}>{t("Delete Key", "删镜头帧")}</button></div>
       <div className="cs-rail" ref={rail} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); seek(railTime(e.clientX)); }}
         onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(railTime(e.clientX)); }}>
         {Array.from({ length: 6 }, (_, i) => <small key={i} style={{ left: i * 20 + "%" }}>{+(cfg.duration * i / 5).toFixed(2)}s</small>)}
         <i style={{ left: time / cfg.duration * 100 + "%" }} />{frames.map((f, i) => <button key={i} className="cs-diamond" title={f.t.toFixed(2) + " s"}
-          aria-label={"镜头帧 " + (i + 1)} style={{ left: f.t / cfg.duration * 100 + "%" }} onPointerDown={e => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); seek(f.t); }}
+          aria-label={t(`Camera keyframe ${i + 1}`, `镜头帧 ${i + 1}`)} style={{ left: f.t / cfg.duration * 100 + "%" }} onPointerDown={e => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); seek(f.t); }}
           onPointerMove={e => {
             if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
             const next = moveCameraKeyframe(frames, i, railTime(e.clientX), cfg.duration); edit({ camera_keyframes: next }); seek(next[i].t);
