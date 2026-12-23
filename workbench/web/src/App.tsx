@@ -6,9 +6,11 @@ import { LibraryView } from "./components/LibraryView";
 import { PortraitStudio } from "./components/PortraitStudio";
 import { RigStudio } from "./components/RigStudio";
 import { CutsceneStudio, type CutsceneDrafts } from "./components/CutsceneStudio";
+import { useI18n } from "./i18n";
 import "./styles.css";
 
 export default function App() {
+  const { t } = useI18n();
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -46,7 +48,7 @@ export default function App() {
     setTab(next);
   }
   return <div className="app"><TopBar tab={tab} navigate={navigate}/>
-    {loading ? <div className="empty">正在读取资产…</div> : error ? <div className="empty">{error}<button onClick={load}>重新连接</button></div> : <>
+    {loading ? <div className="empty">{t("Loading assets…", "正在读取资产…")}</div> : error ? <div className="empty">{error}<button onClick={load}>{t("Reconnect", "重新连接")}</button></div> : <>
       {tab === "library" && <LibraryView assets={assets} initialId="" notify={notify} refresh={refresh}
         update={asset => setAssets(items => items.map(a => a.id === asset.id ? asset : a))}
         open={asset => {
@@ -57,14 +59,13 @@ export default function App() {
         }}/>}
       {opened && portrait && <div className="studio-host" hidden={tab !== "portrait"}><PortraitStudio key={portrait.id}
         asset={portrait} active={tab === "portrait"} notify={notify}/></div>}
-      {tab === "portrait" && !portrait && <div className="empty">尚无对白立绘资产</div>}
+      {tab === "portrait" && !portrait && <div className="empty">{t("No portrait assets yet", "尚无对白立绘资产")}</div>}
       {rigOpened && rig && <div className="studio-host" hidden={tab !== "rig"}><RigStudio key={rig.id}
         asset={rig} active={tab === "rig"} notify={notify}/></div>}
-      {tab === "rig" && !rig && <div className="empty">尚无动作骨骼资产</div>}
+      {tab === "rig" && !rig && <div className="empty">{t("No skeletal rig assets yet", "尚无动作骨骼资产")}</div>}
       {tab === "cutscene" && (scene ? <CutsceneStudio key={scene.id} asset={scene} assets={assets}
-        select={setActiveScene} drafts={drafts.current} notify={notify}/> : <div className="empty">尚无过场演出资产</div>)}
+        select={setActiveScene} drafts={drafts.current} notify={notify}/> : <div className="empty">{t("No cutscene assets yet", "尚无过场演出资产")}</div>)}
     </>}
     {toast && <div className="toast" role="status">{toast.text}</div>}
   </div>;
 }
-

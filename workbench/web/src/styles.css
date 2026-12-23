@@ -36,7 +36,10 @@ h3 {font-size:14px;margin:19px 0 10px}
 .topbar nav {height:100%;gap:2px}
 .topbar nav button {height:100%;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding-inline:16px;color:var(--muted);white-space:nowrap}
 .topbar nav button[aria-current] {border-color:var(--amber);color:var(--amber)}
-.local {margin-left:auto;white-space:nowrap}
+.topbar-right {margin-left:auto;display:flex;align-items:center;gap:12px;white-space:nowrap}
+.lang-toggle {font-size:12px;min-height:26px;padding:2px 9px;color:var(--muted)}
+.lang-toggle:hover {color:var(--text)}
+.local {white-space:nowrap}
 .local:before,.badge:before {content:"";display:inline-block;width:6px;height:6px;margin-right:7px;background:currentColor;border-radius:50%}
 .library {flex:1;min-height:0;overflow:auto;padding:22px clamp(14px,3vw,48px) 28px}
 .lib-head {gap:14px;margin-bottom:14px}
