@@ -4,6 +4,7 @@ import type {BoneGuide} from "../engine/autoBinding";
 import type {Mesh} from "../engine/types";
 import {inspectMesh} from "../engine/meshConstraints";
 import {partWeights,triangleHeat} from "../engine/webglRenderer";
+import {useI18n} from "../i18n";
 
 type Props = {sample?:Float32Array;mesh:Mesh; image:HTMLImageElement; guides:BoneGuide[]; selected:string;
   angle:number; wire:boolean; heat:boolean; bones:boolean; zoom:number};
@@ -19,6 +20,7 @@ function testPose(guides:BoneGuide[],selected:string,degrees:number) {
 }
 
 export function MeshPreview({sample,mesh,image,guides,selected,angle,wire,heat,bones,zoom}:Props) {
+  const { t, engineText } = useI18n();
   const canvas=useRef<HTMLCanvasElement>(null);
   const gpu=useRef<RigMeshSurface|null>(null);
   const [error,setError]=useState("");
@@ -97,12 +99,12 @@ export function MeshPreview({sample,mesh,image,guides,selected,angle,wire,heat,b
     }
   },[image,mesh,selected,wire,heat,bones,size,guides,points,deltas,pan,zoom,risks]);
   return <div className="mw-picture">
-    <canvas ref={canvas} aria-label="网格预览" onPointerDown={e=>{
+    <canvas ref={canvas} aria-label={t("Mesh preview", "网格预览")} onPointerDown={e=>{
       drag.current=[e.clientX-pan[0],e.clientY-pan[1]];e.currentTarget.setPointerCapture(e.pointerId);
     }} onLostPointerCapture={()=>drag.current=null}
       onPointerMove={e=>{if(drag.current)move([e.clientX-drag.current[0],e.clientY-drag.current[1]]);}}
       onDoubleClick={()=>move([0,0])}/>
-    {error && <output role="alert">{error}</output>}
-    <small>{mesh.vertices.length/2} 顶点　{mesh.triangles.length/3} 三角形　<span data-risk={!!flipped}>翻面 {flipped}</span>　<span data-compressed={!!compressed}>挤压 {compressed}</span></small>
+    {error && <output role="alert">{engineText(error)}</output>}
+    <small>{mesh.vertices.length/2} {t("verts", "顶点")}  {mesh.triangles.length/3} {t("tris", "三角形")}  <span data-risk={!!flipped}>{t("Flips", "翻面")} {flipped}</span>  <span data-compressed={!!compressed}>{t("Squashed", "挤压")} {compressed}</span></small>
   </div>;
 }
