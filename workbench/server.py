@@ -37,6 +37,17 @@ def _task_import():
         ) from exc
     return task_import
 
+
+def _extractors():
+    try:
+        from core import extractors
+    except ImportError as exc:
+        raise ValueError(
+            "AI layer extraction requires image processing packages. "
+            "Run uv pip install -r requirements.txt and restart."
+        ) from exc
+    return extractors
+
 ORIGINS = {"http://127.0.0.1:5173", "http://localhost:5173"}
 
 
@@ -455,6 +466,45 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.edit_lock:
                 if pieces == ["api", "health"] and method == "GET":
                     return self.respond(dict(ok=True, root=str(store.root), version="1.0"))
+                if pieces == ["api", "extractors", "status"] and method == "GET":
+                    ex = _extractors()
+                    cfg = ex.load_settings(store.root)
+                    probe = ex.probe_comfyui(cfg["comfyui_url"]) if "probe=1" in self.path else None
+                    return self.respond({
+                        "settings": ex.mask_settings(cfg),
+                        "gemini_models": ex.GEMINI_MODELS,
+                        "portrait_presets": {k: len(v) for k, v in ex.PORTRAIT_PRESETS.items()},
+                        "comfyui": probe,
+                    })
+                if pieces == ["api", "extractors", "settings"] and method == "PATCH":
+                    ex = _extractors()
+                    updated = ex.save_settings(store.root, self.body())
+                    return self.respond({"ok": True, "settings": ex.mask_settings(updated)})
+                if pieces == ["api", "extractors", "probe-comfyui"] and method == "POST":
+                    ex = _extractors()
+                    payload = self.body() if int(self.headers.get("Content-Length", 0)) > 0 else {}
+                    url = str(payload.get("url") or ex.load_settings(store.root)["comfyui_url"])
+                    return self.respond(ex.probe_comfyui(url))
+                if pieces[:2] == ["api", "jobs"] and len(pieces) == 3 and method == "GET":
+                    jobs = self.server.jobs
+                    job = jobs.get(pieces[2]) if jobs is not None else None
+                    if job is None:
+                        raise FileNotFoundError("Unknown job")
+                    data = job.to_dict()
+                    if job.status == "completed":
+                        try:
+                            task = safe_path(store.root, "tasks", job.task_id)
+                            data["asset"] = store.asset(job.task_id)
+                            data["setup"] = _task_import().get_task_setup(task)
+                        except FileNotFoundError:
+                            pass
+                    return self.respond(data)
+                if pieces[:2] == ["api", "jobs"] and len(pieces) == 4 and pieces[3] == "cancel" and method == "POST":
+                    jobs = self.server.jobs
+                    job = jobs.cancel(pieces[2]) if jobs is not None else None
+                    if job is None:
+                        raise FileNotFoundError("Unknown job")
+                    return self.respond({"ok": True, "job": job.to_dict()})
                 if pieces == ["api", "library"] and method == "GET":
                     return self.respond(store.scan())
                 if pieces == ["api", "tasks"] and method == "POST":
@@ -528,6 +578,60 @@ class Handler(BaseHTTPRequestHandler):
                             validate_scene_config=validate_scene_config,
                         )
                         return self.respond({**result, "asset": store.asset(pieces[2]), "setup": ti.get_task_setup(task)})
+                    if action == "extract" and method == "POST":
+                        ex = _extractors()
+                        payload = self.body() if int(self.headers.get("Content-Length", 0)) > 0 else {}
+                        backend = str(payload.get("backend") or "gemini").strip().lower()
+                        if backend not in ("gemini", "comfyui"):
+                            raise ValueError(f"Unsupported extraction backend: {backend}")
+                        settings = ex.load_settings(store.root)
+                        if self.server.jobs is None:
+                            self.server.jobs = ex.JobManager()
+                        if backend == "gemini":
+                            api_key = str(payload.get("api_key") or settings["gemini_api_key"] or "").strip()
+                            if not api_key:
+                                raise ValueError("Missing Gemini API key. Save a key in AI Auto-Split settings first.")
+                            model = str(payload.get("model") or settings["gemini_model"] or ex.DEFAULT_GEMINI_MODEL).strip()
+                            preset = str(payload.get("preset") or "starter").strip()
+                            layer_count = int(payload.get("layer_count") or 4)
+                            only_parts = payload.get("only_parts")
+                            if only_parts is not None and not isinstance(only_parts, list):
+                                raise ValueError("only_parts must be a list of part IDs")
+                            job = self.server.jobs.start(
+                                asset["id"],
+                                "gemini",
+                                lambda j: ex.run_gemini_extraction(
+                                    task,
+                                    j,
+                                    api_key=api_key,
+                                    model=model,
+                                    preset=preset,
+                                    layer_count=layer_count,
+                                    only_parts=only_parts,
+                                ),
+                            )
+                        else:
+                            comfy_url = str(payload.get("comfyui_url") or settings["comfyui_url"]).strip()
+                            workflow = str(payload.get("workflow") or "auto").strip()
+                            layer_count = int(payload.get("layers") or payload.get("layer_count") or 4)
+                            resolution = int(payload.get("resolution") or 1280)
+                            steps = int(payload.get("steps") or 30)
+                            seed = int(payload.get("seed") or 42)
+                            job = self.server.jobs.start(
+                                asset["id"],
+                                "comfyui",
+                                lambda j: ex.run_comfyui_extraction(
+                                    task,
+                                    j,
+                                    comfyui_url=comfy_url,
+                                    workflow=workflow,
+                                    layers=layer_count,
+                                    resolution=resolution,
+                                    steps=steps,
+                                    seed=seed,
+                                ),
+                            )
+                        return self.respond({"ok": True, "job": job.to_dict()}, 202)
                     if action == "rig-info" and method == "GET":
                         return self.respond(asset)
                     if action == "run-qa" and method == "POST":
@@ -649,6 +753,7 @@ def create_server(host="127.0.0.1", port=8790, root_dir=ROOT):
     server = WorkbenchServer((host, port), Handler)
     server.store = LibraryStore(root_dir)
     server.edit_lock = RLock()
+    server.jobs = None
     return server
 
 
