@@ -12,18 +12,17 @@ import { activeOption, activeOverrides, resolveActiveParts, dragBoneHandle, pain
 import { FaceWorkshop } from "./FaceWorkshop";
 import { MeshWorkshop } from "./MeshWorkshop";
 import { WeightLockButton } from "./WeightLockButton";
-import type { Asset, FramingName, MeshRig, Pose, Vec2 } from "../engine/types";
+import type { Asset, MeshRig, Pose, Vec2 } from "../engine/types";
 import { computeFramingCamera, PortraitRenderer, type OverlayOptions } from "../engine/webglRenderer";
 import { OutlineSidebar } from "./OutlineSidebar";
 import { TuningPanel, type Brush } from "./TuningPanel";
-
 import { PartsGalleryModal } from "./PartsGalleryModal";
+import { useI18n } from "../i18n";
 
 type Mode = "preview" | "bones" | "weights";
-const modes = {preview:"交互预览", bones:"拖骨编辑", weights:"权重涂刷"};
-const frames = {dialogue_bust:"半身",face_closeup:"特写",full_body:"全身",fit:"适配"};
-const layers = {wireframe:"三角网格",bones:"骨骼",heatmap:"权重热图",centerGuide:"中心线"};
-type Flags = Record<keyof typeof layers,boolean>;
+type FrameKey = "dialogue_bust" | "face_closeup" | "full_body" | "fit";
+type LayerKey = "wireframe" | "bones" | "heatmap" | "centerGuide";
+type Flags = Record<LayerKey, boolean>;
 const clean: Flags = {wireframe:false,bones:false,heatmap:false,centerGuide:false};
 type Snapshot = {rig:MeshRig; version:number};
 type GrabDrag = {type:"grab"; boneId:string; anchor:Vec2; start:Vec2; screen:Vec2};
@@ -31,6 +30,13 @@ type Drag = GrabDrag | {type:"pan"|"place"; x:number; y:number} | {type:"bone"; 
 type Props = {asset:Asset;active:boolean;notify:(msg:string)=>void};
 
 export function PortraitStudio({asset,active,notify}:Props) {
+  const { locale, t, sample } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const modes: Record<Mode, string> = { preview: t("Preview", "交互预览"), bones: t("Edit Bones", "拖骨编辑"), weights: t("Paint Weights", "权重涂刷") };
+  const frames: Record<FrameKey, string> = { dialogue_bust: t("Bust", "半身"), face_closeup: t("Close-up", "特写"), full_body: t("Full", "全身"), fit: t("Fit", "适配") };
+  const layers: Record<LayerKey, string> = { wireframe: t("Wireframe", "三角网格"), bones: t("Bones", "骨骼"), heatmap: t("Heatmap", "权重热图"), centerGuide: t("Centerline", "中心线") };
+
   const rigRef = useRef<MeshRig | null>(null), renderer = useRef<PortraitRenderer | null>(null);
   const playback = useRef<PortraitPlayback | null>(null), pose = useRef<Pose | undefined>(undefined);
   const stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), overlayCanvas = useRef<HTMLCanvasElement>(null);
@@ -128,7 +134,7 @@ export function PortraitStudio({asset,active,notify}:Props) {
     async function start() {
       const model=await api.getMeshRig(asset.id);
       if(closed) return;
-      view=new PortraitRenderer(canvas.current!,overlayCanvas.current!,e=>notify("纹理读取失败 · "+e.message));
+      view=new PortraitRenderer(canvas.current!,overlayCanvas.current!,e=>notify((localeRef.current === "zh-CN" ? "纹理读取失败 · " : "Failed to load texture · ")+e.message));
       renderer.current=view;
       view.resize(box.clientWidth,box.clientHeight);
       await install(model,false);
@@ -220,17 +226,24 @@ export function PortraitStudio({asset,active,notify}:Props) {
       if(rebuild) {
         const next=await api.previewMesh(asset.id);
         const missing=rig.bones.filter(b=>!next.bones.some(n=>n.id===b.id));
-        const detail=missing.length ? "缺少 "+missing.length+" 根现有骨骼，包括 "+missing.slice(0,5).map(b=>b.id).join("、")+"。\n" : "";
-        if (!window.confirm("默认网格共 "+next.bones.length+" 根骨骼。"+detail+
-            "将替换编辑器中的骨骼、权重和调校。可以撤销，只有保存调校才会写入文件。\n载入此预览吗？")) return;
+        const detail = missing.length
+          ? t(`Missing ${missing.length} existing bone(s), including ${missing.slice(0,5).map(b=>b.id).join(", ")}.\n`,
+              `缺少 ${missing.length} 根现有骨骼，包括 ${missing.slice(0,5).map(b=>b.id).join("、")}。\n`)
+          : "";
+        if (!window.confirm(t(
+            `Default mesh has ${next.bones.length} bones. ${detail}This will replace the bones, weights, and tuning in the editor. You can undo, and nothing is written to disk until you save.\nLoad this preview?`,
+            `默认网格共 ${next.bones.length} 根骨骼。${detail}将替换编辑器中的骨骼、权重和调校。可以撤销，只有保存调校才会写入文件。\n载入此预览吗？`
+          ))) return;
         checkpoint(); h.version=++h.serial;
         await install(next,true);
       } else {
         await api.putMeshRig(asset.id,rig);
         h.saved=version;
       }
-      notify(rebuild?"已载入默认网格预览，可撤销，尚未保存":"立绘调校已保存");
-    } catch(e) {notify("操作失败 · "+String(e));}
+      notify(rebuild
+        ? t("Loaded default mesh preview (undoable, not yet saved)", "已载入默认网格预览，可撤销，尚未保存")
+        : t("Portrait tuning saved", "立绘调校已保存"));
+    } catch(e) {notify(t("Action failed · ", "操作失败 · ")+String(e));}
     finally {request.current=false; rebuilding.current=false;setBusy(false);refresh();}
   }
   useEffect(()=>{
@@ -254,7 +267,7 @@ export function PortraitStudio({asset,active,notify}:Props) {
     window.addEventListener("keydown",shortcut);
     return ()=>window.removeEventListener("keydown",shortcut);
   });
-  function framing(k:keyof typeof frames) {
+  function framing(k:FrameKey) {
     if(!rig || !renderer.current || !stage.current) return;
     const w=stage.current.clientWidth,ht=stage.current.clientHeight;
     if(k==="fit") {
@@ -348,28 +361,28 @@ export function PortraitStudio({asset,active,notify}:Props) {
     window.addEventListener("blur",end);
     return ()=>window.removeEventListener("blur",end);
   },[active]);
-  return <main className="studio" data-revision={rev}><div className="studio-title"><div><small>立绘工作室 / A</small><h1>{asset.title}</h1></div>
-    <span className={dirty?"dirty":"muted"}>{dirty?"● 未保存":"已同步"}</span>
-    <button disabled={busy || !rig?.parts.some(p=>p.mesh.deform_mode==="face_cage")} onClick={()=>openFace(true)}>面部变形</button>
-    <button disabled={!rig || busy} onClick={()=>openMesh(true)}>网格与权重</button>
+  return <main className="studio" data-revision={rev}><div className="studio-title"><div><small>{t("Portrait Studio / A", "立绘工作室 / A")}</small><h1>{sample(asset.title)}</h1></div>
+    <span className={dirty?"dirty":"muted"}>{dirty ? t("● Unsaved", "● 未保存") : t("Synced", "已同步")}</span>
+    <button disabled={busy || !rig?.parts.some(p=>p.mesh.deform_mode==="face_cage")} onClick={()=>openFace(true)}>{t("Face Deform", "面部变形")}</button>
+    <button disabled={!rig || busy} onClick={()=>openMesh(true)}>{t("Mesh & Weights", "网格与权重")}</button>
     <button disabled={!rig || busy} aria-pressed={audit} onClick={()=>{
       tool("preview"); setInspection(undefined); setAudit(!audit);
-    }}>变形检查</button>
-    <button disabled={!h.past.length || busy} onClick={()=>travel(false)}>撤销</button><button disabled={!h.future.length || busy} onClick={()=>travel(true)}>重做</button>
-    <button disabled={busy || !rig} className="primary" onClick={()=>persist()}>保存调校</button></div>
+    }}>{t("Deform Audit", "变形检查")}</button>
+    <button disabled={!h.past.length || busy} onClick={()=>travel(false)}>{t("Undo", "撤销")}</button><button disabled={!h.future.length || busy} onClick={()=>travel(true)}>{t("Redo", "重做")}</button>
+    <button disabled={busy || !rig} className="primary" onClick={()=>persist()}>{t("Save Tuning", "保存调校")}</button></div>
     <div className="columns">{rig ? <OutlineSidebar rig={rig} partId={partId} boneId={boneId} selectPart={selectPart} selectBone={selectBone} edit={edit}/> : <aside/>}
     <section className="center"><div className="stage-tools"><div className="tools modes">{(Object.keys(modes) as Mode[]).map(k=><button key={k} aria-pressed={mode===k} onClick={()=>tool(k)}>{modes[k]}</button>)}</div>
       <div className="tools">
         {mode==="weights" && <WeightLockButton mesh={part?.mesh} boneId={boneId}
           disabled={busy || !part?.visible || part.locked} change={mutate=>edit(()=>mutate(part!.mesh))}/>}
-        <button disabled={!rig} onClick={()=>setGallery(true)}>拆件图鉴 ({parts.length})</button>
+        <button disabled={!rig} onClick={()=>setGallery(true)}>{t(`Parts Gallery (${parts.length})`, `拆件图鉴 (${parts.length})`)}</button>
         {rig && mode === "preview" && <PortraitRecorder canvas={canvas} active={active} notify={notify}/>}
       </div>
-      <div className="tools">{(Object.keys(frames) as (keyof typeof frames)[]).map(k=><button key={k} onClick={()=>framing(k)}>{frames[k]}</button>)}</div></div>
+      <div className="tools">{(Object.keys(frames) as FrameKey[]).map(k=><button key={k} onClick={()=>framing(k)}>{frames[k]}</button>)}</div></div>
       <div className={'stage '+backdrop+(grabbed?' grabbing':'')} ref={stage} onPointerDown={down} onPointerMove={move} onLostPointerCapture={end} onPointerUp={end} onPointerCancel={end}
         onPointerLeave={()=>{ring.current=undefined;pointer.current.pointerX=0;pointer.current.pointerY=0;}} onContextMenu={e=>e.preventDefault()}>
-        <canvas ref={canvas} aria-label="立绘舞台"/><canvas ref={overlayCanvas} aria-hidden="true"/>
-        {(!rig || error) && <div className="stage-message">{error || "正在载入立绘…"}{error && <button onClick={()=>{setError("");retry(v=>v+1);}}>重试</button>}</div>}</div>
+        <canvas ref={canvas} aria-label={t("Portrait stage", "立绘舞台")}/><canvas ref={overlayCanvas} aria-hidden="true"/>
+        {(!rig || error) && <div className="stage-message">{error || t("Loading portrait…", "正在载入立绘…")}{error && <button onClick={()=>{setError("");retry(v=>v+1);}}>{t("Retry", "重试")}</button>}</div>}</div>
       {mode === "preview" && playback.current && <PerformanceBar current={playback.current.current}
         progress={playback.current.progress} speed={playback.current.speed} loop={playback.current.loop}
         autoFrame={autoFrame} onFrame={setAutoFrame}
@@ -378,18 +391,22 @@ export function PortraitStudio({asset,active,notify}:Props) {
         onSeek={seconds=>{playback.current!.seek(seconds); refresh();}}
         onLoop={loop=>{playback.current!.loop=loop; refresh();}}
         onSpeed={speed=>{playback.current!.speed=speed; refresh();}}/>}
-      <div className="tools overlay-tools">{(Object.keys(layers) as (keyof Flags)[]).map(k=><button key={k} aria-pressed={flags[k]} onClick={()=>setFlags({...flags,[k]:!flags[k]})}>{layers[k]}</button>)}
-        {mode !== "preview" && <button aria-pressed={freezeEdit} onClick={()=>setFreezeEdit(v=>!v)}>{freezeEdit?"编辑冻结: 开":"编辑冻结: 关"}</button>}
-        <select aria-label="舞台背景" value={backdrop} onChange={e=>setBackdrop(e.target.value)}><option value="dark">深灰</option><option value="checker">透明棋盘</option><option value="bridge">舰桥蓝</option></select>
+      <div className="tools overlay-tools">{(Object.keys(layers) as LayerKey[]).map(k=><button key={k} aria-pressed={flags[k]} onClick={()=>setFlags({...flags,[k]:!flags[k]})}>{layers[k]}</button>)}
+        {mode !== "preview" && <button aria-pressed={freezeEdit} onClick={()=>setFreezeEdit(v=>!v)}>{freezeEdit ? t("Freeze Pose: On", "编辑冻结: 开") : t("Freeze Pose: Off", "编辑冻结: 关")}</button>}
+        <select aria-label={t("Stage backdrop", "舞台背景")} value={backdrop} onChange={e=>setBackdrop(e.target.value)}>
+          <option value="dark">{t("Dark Gray", "深灰")}</option>
+          <option value="checker">{t("Checkerboard", "透明棋盘")}</option>
+          <option value="bridge">{t("Bridge Blue", "舰桥蓝")}</option>
+        </select>
         {mode==="preview" && <div className="preview-tools">
-          <button aria-pressed={leftTool==="grab"} onClick={()=>{end();setLeftTool("grab");}}>左键: 抓扯互动</button>
-          <button aria-pressed={leftTool==="place"} title="Shift + 左键也可移动角色" onClick={()=>{end();setLeftTool("place");}}>左键: 移动角色</button>
-          <button disabled={!displaced} onClick={()=>place([0,0])}>站位归位</button>
+          <button aria-pressed={leftTool==="grab"} onClick={()=>{end();setLeftTool("grab");}}>{t("LMB: Grab", "左键: 抓扯互动")}</button>
+          <button aria-pressed={leftTool==="place"} title={t("Shift + LMB also moves the character", "Shift + 左键也可移动角色")} onClick={()=>{end();setLeftTool("place");}}>{t("LMB: Move", "左键: 移动角色")}</button>
+          <button disabled={!displaced} onClick={()=>place([0,0])}>{t("Reset Pos", "站位归位")}</button>
         </div>}</div>
-      <footer><span>{fps} FPS</span><span>{parts.reduce((sum,p)=>sum+(p.visible?p.mesh.vertices.length/2:0),0)} 顶点</span>
-        {inspection ? <span>{inspection.corrected?"修正后":"原始"} · {inspection.sample.partId} · {inspection.sample.seconds.toFixed(2)} 秒</span>
-          : grabbed ? <span>抓扯: {grabbed}</span> : displaced && <span>站位偏移: {charOffset.map(n=>Math.round(n)>0?"+"+Math.round(n):Math.round(n)).join(", ")} px</span>}
-        <small>滚轮缩放 · 右键 / 中键平移</small></footer>
+      <footer><span>{fps} FPS</span><span>{parts.reduce((sum,p)=>sum+(p.visible?p.mesh.vertices.length/2:0),0)} {t("verts", "顶点")}</span>
+        {inspection ? <span>{inspection.corrected ? t("Corrected", "修正后") : t("Original", "原始")} · {inspection.sample.partId} · {inspection.sample.seconds.toFixed(2)}{t("s", " 秒")}</span>
+          : grabbed ? <span>{t("Grab", "抓扯")}: {grabbed}</span> : displaced && <span>{t("Offset", "站位偏移")}: {charOffset.map(n=>Math.round(n)>0?"+"+Math.round(n):Math.round(n)).join(", ")} px</span>}
+        <small>{t("Scroll to zoom · RMB / MMB to pan", "滚轮缩放 · 右键 / 中键平移")}</small></footer>
     </section>{rig && audit ? <DeformationPanel key={h.version} rig={rig} inspection={inspection} inspect={inspect}
       checkGaps={value=>{if(renderer.current) inspect({...value,gaps:renderer.current.findGaps(value)});}}
       close={()=>{inspect();setAudit(false);}} enable={enabled=>edit(()=>{rig.character_overrides.prevent_folds=enabled;})}/>
@@ -407,7 +424,7 @@ export function PortraitStudio({asset,active,notify}:Props) {
           if(controls)setFaceControls(rig,controls);
         });
         openFace(false);setAudit(false);tool("preview");
-        notify("面部变形已应用，可撤销。保存调校后写入。");
+        notify(t("Face deformation applied (undoable). Save tuning to write to disk.", "面部变形已应用，可撤销。保存调校后写入。"));
       }}/>}
     {meshOpen && rig && <MeshWorkshop project={rig} taskDir={asset.task_dir} guides={rig.bones} initialPart={partId} initialBone={boneId}
       targets={parts.filter(p=>p.visible && !p.locked && p.mesh.deform_mode==="lbs").map(p=>({
@@ -421,7 +438,7 @@ export function PortraitStudio({asset,active,notify}:Props) {
         // Rebuild the GPU vertex/index buffers for the new topology, including slot variants.
         void install(rig,true).catch(e=>notify(String(e)));
         setPart(id);setBone(binding);
-        notify(id+" 已更新，可撤销。保存调校后写入。");
+        notify(t(`${id} updated (undoable). Save tuning to write to disk.`, `${id} 已更新，可撤销。保存调校后写入。`));
       }}/>}
     {gallery && rig && <PartsGalleryModal rig={rig} taskDir={asset.task_dir} selectSlot={selectSlot}
       selectPart={selectPart} close={()=>setGallery(false)}/>}</main>;
