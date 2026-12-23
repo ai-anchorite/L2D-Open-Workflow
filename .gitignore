@@ -1,8 +1,12 @@
 .venv/
+env/
 __pycache__/
 node_modules/
 dist/
 .godot/
+godot_runtime/assets/
+godot_runtime/exports/
+godot_runtime/**/*.uid
 library/
 *.bak
 .env*
