@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   api,
+  type ExtractionJobInfo,
   type PortraitBlueprint,
   type PortraitBlueprintPart,
   type RigBlueprint,
@@ -9,6 +10,7 @@ import {
 import type { CutsceneConfig } from "../engine/cutsceneTypes";
 import type { Asset } from "../engine/types";
 import { useI18n } from "../i18n";
+import { AiSplitPanel } from "./AiSplitPanel";
 import "./AssetWizardModal.css";
 
 type Recipe = "recipe_a" | "recipe_b" | "recipe_c";
@@ -102,6 +104,8 @@ export function AssetWizardModal({ editAsset, close, notify, refresh, onOpenAsse
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [stamp, setStamp] = useState(0);
+  const [aiJob, setAiJob] = useState<ExtractionJobInfo | null>(null);
+  const jobBusy = aiJob?.status === "queued" || aiJob?.status === "running";
 
   useEffect(() => {
     const el = dialog.current!;
@@ -208,6 +212,20 @@ export function AssetWizardModal({ editAsset, close, notify, refresh, onOpenAsse
       setError(String(e));
     } finally {
       setBusy("");
+    }
+  }
+
+  async function handleRetryPart(partId: string) {
+    if (!setup || jobBusy) return;
+    setError("");
+    try {
+      const res = await api.startExtraction(setup.id, {
+        backend: "gemini",
+        only_parts: [partId],
+      });
+      setAiJob(res.job);
+    } catch (e) {
+      setError(String(e));
     }
   }
 
@@ -435,17 +453,30 @@ export function AssetWizardModal({ editAsset, close, notify, refresh, onOpenAsse
             </div>
 
             <div className="mapper-table-col">
+              <AiSplitPanel
+                setup={setup}
+                defaultOpen={setup.layers.length === 0}
+                externalJob={aiJob}
+                onJobChange={setAiJob}
+                onCompleted={(asset, nextSetup) => {
+                  setCurrentAsset(asset);
+                  hydrateSetup(nextSetup);
+                  void refresh();
+                }}
+                notify={notify}
+              />
+
               <div className="mapper-toolbar">
                 <label className="upload-btn">
                   {t("+ Add Layer PNGs", "+ 添加图层 PNG")}
-                  <input type="file" accept="image/png,image/webp,image/jpeg" multiple disabled={!!busy} onChange={e => void handleAddLayers(e.target.files, "layers")} />
+                  <input type="file" accept="image/png,image/webp,image/jpeg" multiple disabled={!!busy || jobBusy} onChange={e => void handleAddLayers(e.target.files, "layers")} />
                 </label>
                 <label className="upload-btn">
                   {t("Replace from PSD", "用 PSD 替换图层")}
-                  <input type="file" accept=".psd" disabled={!!busy} onChange={e => void handleAddLayers(e.target.files, "psd")} />
+                  <input type="file" accept=".psd" disabled={!!busy || jobBusy} onChange={e => void handleAddLayers(e.target.files, "psd")} />
                 </label>
                 <button
-                  disabled={!!busy || !setup.layers.length}
+                  disabled={!!busy || jobBusy || !setup.layers.length}
                   onClick={() => hydrateSetup({ ...setup, blueprint: null })}
                 >
                   {t("Auto-Map Roles", "自动匹配角色")}
@@ -509,6 +540,13 @@ export function AssetWizardModal({ editAsset, close, notify, refresh, onOpenAsse
                             <option value="rigid">{t("Rigid", "刚性")}</option>
                           </select>
                           <div className="mapper-row-btns">
+                            {PORTRAIT_ROLE_OPTIONS.includes(part.id) && (
+                              <button
+                                title={t(`Re-extract "${part.id}" via Gemini API`, `用 Gemini API 重抽「${part.id}」`)}
+                                disabled={!!busy || jobBusy}
+                                onClick={() => void handleRetryPart(part.id)}
+                              >↻</button>
+                            )}
                             <button title={t("Move back", "后移")} disabled={idx === 0} onClick={() => setPortraitBp(bp => !bp ? bp : { ...bp, parts: moveItem(bp.parts, idx, -1) })}>↑</button>
                             <button title={t("Move front", "前移")} disabled={idx === portraitBp.parts.length - 1} onClick={() => setPortraitBp(bp => !bp ? bp : { ...bp, parts: moveItem(bp.parts, idx, 1) })}>↓</button>
                           </div>

@@ -66,6 +66,61 @@ export interface CreateTaskPayload {
   layers?: { filename: string; data_b64: string }[];
 }
 
+export interface ExtractorSettings {
+  comfyui_url: string;
+  gemini_model: string;
+  has_gemini_key: boolean;
+  gemini_key_hint: string;
+  gemini_key_source: "settings" | "env" | "none";
+}
+
+export interface ComfyProbe {
+  url: string;
+  reachable: boolean;
+  device: string;
+  workflows: { seethrough: boolean; qwen_layered: boolean; rmbg: boolean };
+  models: { qwen_unet: string[]; qwen_clip: string[]; qwen_vae: string[] };
+  error: string;
+}
+
+export interface ExtractorStatus {
+  settings: ExtractorSettings;
+  gemini_models: { id: string; label: string }[];
+  portrait_presets: Record<string, number>;
+  comfyui: ComfyProbe | null;
+}
+
+export interface ExtractionJobInfo {
+  id: string;
+  task_id: string;
+  backend: "gemini" | "comfyui";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  progress: number;
+  step: number;
+  total_steps: number;
+  message: string;
+  logs: string[];
+  result: Record<string, unknown> | null;
+  error: string | null;
+  elapsed_s: number;
+  asset?: Asset;
+  setup?: TaskSetup;
+}
+
+export interface ExtractRequest {
+  backend: "gemini" | "comfyui";
+  api_key?: string;
+  model?: string;
+  preset?: string;
+  layer_count?: number;
+  only_parts?: string[];
+  comfyui_url?: string;
+  workflow?: "auto" | "seethrough" | "qwen_layered";
+  resolution?: number;
+  steps?: number;
+  seed?: number;
+}
+
 async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
@@ -110,6 +165,18 @@ export const api = {
     request<{ ok: true; setup: TaskSetup }>(`/api/asset/${encodeURIComponent(id)}/layers/${encodeURIComponent(filename)}`, "DELETE"),
   buildTask: (id: string, blueprint?: PortraitBlueprint | RigBlueprint | CutsceneConfig) =>
     request<{ ok: true; asset: Asset; setup: TaskSetup }>(assetRoute(id, "build"), "POST", blueprint ? { blueprint } : {}),
+  getExtractorStatus: (probe = false) =>
+    request<ExtractorStatus>(`/api/extractors/status${probe ? "?probe=1" : ""}`),
+  saveExtractorSettings: (patch: { comfyui_url?: string; gemini_model?: string; gemini_api_key?: string }) =>
+    request<{ ok: true; settings: ExtractorSettings }>("/api/extractors/settings", "PATCH", patch),
+  probeComfyui: (url?: string) =>
+    request<ComfyProbe>("/api/extractors/probe-comfyui", "POST", url ? { url } : {}),
+  startExtraction: (id: string, body: ExtractRequest) =>
+    request<{ ok: true; job: ExtractionJobInfo }>(assetRoute(id, "extract"), "POST", body),
+  getJob: (jobId: string) =>
+    request<ExtractionJobInfo>(`/api/jobs/${encodeURIComponent(jobId)}`),
+  cancelJob: (jobId: string) =>
+    request<{ ok: true; job: ExtractionJobInfo }>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, "POST"),
   patchLibrary: (id: string, edits: MetadataPatch) =>
     request<Asset>(`/api/library/${encodeURIComponent(id)}`, "PATCH", edits),
   getMeshRig: (id: string) => request<MeshRig>(assetRoute(id, "mesh-rig")),
